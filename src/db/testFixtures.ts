@@ -110,7 +110,16 @@ export async function createTestLenderCompany(overrides: { companyName?: string 
     },
   });
 
+  await verifyTestLenderCompany(lenderCompany.id, lenderUser.id);
+
   return { adminUser, lenderUser, lenderProfile, lenderCompany };
+}
+
+// D-A13: sin una solicitud APPROVED la empresa no puede cotizar ni tener contratos.
+export function verifyTestLenderCompany(lenderCompanyId: string, submittedByUserId: string) {
+  return prisma.verificationRequest.create({
+    data: { lenderCompanyId, submittedByUserId, status: "APPROVED", entityName: "Test Lending Co", entityType: "LLC", ein: "12-3456789", stateOfFormation: "TX" },
+  });
 }
 
 export async function createTestBorrower() {

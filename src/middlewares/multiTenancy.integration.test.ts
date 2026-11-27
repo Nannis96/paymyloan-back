@@ -15,7 +15,7 @@ import { POST as createLoanRequestRoute, GET as listOwnLoanRequestsRoute } from 
 import { GET as getOwnLoanRequestRoute } from "@/app/api/borrowers/me/loan-requests/[id]/route";
 import { signAccessToken } from "@/auth/jwt";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestUserWithTwoFactor, linkBorrowerToLenderCompany, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestUserWithTwoFactor, linkBorrowerToLenderCompany, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import * as emailLib from "@/lib/email";
 import * as lenderBorrowersService from "@/services/lenderBorrowers.service";
 
@@ -52,6 +52,7 @@ async function createLenderWithCompany(einPrefix: string) {
       createdByUserId: lenderUser.id,
     },
   });
+  await verifyTestLenderCompany(lenderCompany.id, lenderCompany.createdByUserId);
   return {
     lenderUser,
     secret,

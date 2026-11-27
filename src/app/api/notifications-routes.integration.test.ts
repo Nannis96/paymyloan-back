@@ -4,7 +4,7 @@ import { POST as READ_ONE } from "@/app/api/notifications/[id]/read/route";
 import { POST as READ_ALL } from "@/app/api/notifications/read-all/route";
 import { GET as UNREAD_COUNT } from "@/app/api/notifications/unread-count/route";
 import { prisma } from "@/db/prisma";
-import { createTestUserWithPassword, issueAccessTokenFor, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestUserWithPassword, issueAccessTokenFor, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import * as contractsService from "@/services/contracts.service";
 import * as loanQuotesService from "@/services/loanQuotes.service";
 import * as loanRequestsService from "@/services/loanRequests.service";
@@ -39,6 +39,7 @@ async function lender() {
       createdByUserId: user.id,
     },
   });
+  await verifyTestLenderCompany(company.id, company.createdByUserId);
   return { user, company, auth: `Bearer ${await issueAccessTokenFor(user, PASSWORD)}` };
 }
 

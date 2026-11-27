@@ -22,7 +22,7 @@ import { GET as CONTENT } from "@/app/api/documents/[id]/content/route";
 import { DELETE as DELETE_DOC } from "@/app/api/documents/[id]/route";
 import { GET as LR_DOCS, POST as LR_UPLOAD } from "@/app/api/loan-requests/[id]/documents/route";
 import { prisma } from "@/db/prisma";
-import { createTestProperty, createTestUserWithPassword, createTestUserWithTwoFactor, issueAccessTokenFor, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestProperty, createTestUserWithPassword, createTestUserWithTwoFactor, issueAccessTokenFor, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 
 const PASSWORD = "Clave12345!";
 let sequence = 0;
@@ -56,6 +56,7 @@ async function lender() {
       createdByUserId: user.id,
     },
   });
+  await verifyTestLenderCompany(company.id, company.createdByUserId);
   return { user, company, auth: `Bearer ${await issueAccessTokenFor(user, PASSWORD, secret)}` };
 }
 

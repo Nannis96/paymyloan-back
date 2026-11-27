@@ -8,7 +8,7 @@ import { GET as LENDER_THREAD } from "@/app/api/lenders/me/messages/threads/[bor
 import { POST as LENDER_READ } from "@/app/api/lenders/me/messages/threads/[borrowerProfileId]/read/route";
 import { GET as LENDER_THREADS } from "@/app/api/lenders/me/messages/threads/route";
 import { prisma } from "@/db/prisma";
-import { createTestProperty, createTestUserWithPassword, issueAccessTokenFor, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestProperty, createTestUserWithPassword, issueAccessTokenFor, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import * as loanQuotesService from "@/services/loanQuotes.service";
 import * as loanRequestsService from "@/services/loanRequests.service";
 import type { CreateLoanRequestInput } from "@/validations/loanRequests.validation";
@@ -45,6 +45,7 @@ async function lender() {
       createdByUserId: user.id,
     },
   });
+  await verifyTestLenderCompany(company.id, company.createdByUserId);
   return { user, profile, company, auth: `Bearer ${await issueAccessTokenFor(user, PASSWORD)}` };
 }
 
@@ -201,6 +202,7 @@ describe("mensajería Lender <-> Borrower (Fase 17)", () => {
         createdByUserId: l.user.id,
       },
     });
+    await verifyTestLenderCompany(secondCompany.id, secondCompany.createdByUserId);
     await submittedQuoteBetween(l.user.id, l.company.id, b.user.id);
 
     const stranger = await lender();

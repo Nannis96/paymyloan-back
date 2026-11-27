@@ -7,8 +7,9 @@ import type { ListVerificationsQuery, SubmitVerificationInput } from "@/validati
 
 // AD-003 (Fase 16). Verificación de entidad ("Business") de LenderCompany y
 // BorrowerProfile. "Verificado" = tiene una solicitud APPROVED; no hay
-// columna en la empresa/perfil que se pueda desincronizar. No bloquea
-// ninguna operación existente (D-A10).
+// columna en la empresa/perfil que se pueda desincronizar. Una LenderCompany
+// sin verificar no puede cotizar ni entrar en un Contract (D-A13, reemplaza
+// a D-A10 para el lado lender); para BorrowerProfile sigue siendo informativa.
 
 type Subject = { lenderCompanyId: string } | { borrowerProfileId: string };
 
@@ -19,6 +20,12 @@ const adminInclude = {
   borrowerProfile: { select: { id: true, user: { select: { name: true, email: true } } } },
   submittedByUser: { select: { id: true, name: true, email: true } },
 } satisfies Prisma.VerificationRequestInclude;
+
+// D-A13. Guard único para cotizar y para que nazca un Contract.
+export async function assertLenderCompanyVerified(lenderCompanyId: string): Promise<void> {
+  const approved = await prisma.verificationRequest.findFirst({ where: { lenderCompanyId, status: "APPROVED" }, select: { id: true } });
+  if (!approved) throw new AppError("This lending entity is not verified yet, so it cannot take on loans", 403, "LENDER_COMPANY_NOT_VERIFIED");
+}
 
 async function ownLenderCompany(userId: string, companyId: string): Promise<Subject> {
   const company = await prisma.lenderCompany.findFirst({

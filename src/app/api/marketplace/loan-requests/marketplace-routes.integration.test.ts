@@ -9,7 +9,7 @@ import { POST as submitQuoteRoute } from "@/app/api/marketplace/loan-requests/[i
 import { GET as getContractRoute } from "@/app/api/contracts/[id]/route";
 import { signAccessToken } from "@/auth/jwt";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestUserWithTwoFactor, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestUserWithTwoFactor, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 
 function jsonRequest(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
   return new Request(url, {
@@ -34,6 +34,7 @@ async function createTestLenderCompanyWithTwoFactor(einPrefix: string) {
       createdByUserId: lenderUser.id,
     },
   });
+  await verifyTestLenderCompany(lenderCompany.id, lenderCompany.createdByUserId);
   return { lenderUser, lenderCompany };
 }
 

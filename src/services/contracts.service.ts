@@ -11,6 +11,7 @@ import { notify, notifyLenderCompany } from "@/lib/notify";
 import type { RequestMeta } from "@/lib/requestMeta";
 import { calculateAccruedInterest, generateAmortizationSchedule, generateLegacyAmortizationSchedule, regenerateScheduleAfterTermsChange } from "@/services/amortization.service";
 import { assertNotSelfLending, assertPropertyNotSelfEncumbered } from "@/services/selfDealing.service";
+import { assertLenderCompanyVerified } from "@/services/verifications.service";
 import type {
   AddContractBorrowerInput,
   CancelContractInput,
@@ -132,6 +133,8 @@ async function createContractCore(
     borrowerProfileIds?: string[];
   },
 ): Promise<string> {
+  // D-A13: acá pasan todos los nacimientos de un Contract (directo, importado y desde cotización).
+  await assertLenderCompanyVerified(params.lenderCompanyId);
   const contractNumber = await generateContractNumber(tx);
   const contract = await tx.contract.create({
     data: {

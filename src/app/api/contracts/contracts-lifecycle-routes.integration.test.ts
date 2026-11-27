@@ -12,7 +12,7 @@ import { POST as addFeeRoute, GET as listFeesRoute } from "@/app/api/contracts/[
 import { DELETE as deleteFeeRoute } from "@/app/api/contracts/[id]/terms/[termsId]/fees/[feeId]/route";
 import { signAccessToken } from "@/auth/jwt";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestUserWithTwoFactor, linkBorrowerToLenderCompany, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestUserWithTwoFactor, linkBorrowerToLenderCompany, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import * as emailLib from "@/lib/email";
 
 const LENDER_PASSWORD = "LenderClave123!";
@@ -58,6 +58,7 @@ async function setupLenderWithCompany(einPrefix: string) {
       createdByUserId: lenderUser.id,
     },
   });
+  await verifyTestLenderCompany(lenderCompany.id, lenderCompany.createdByUserId);
   const lenderAuth = `Bearer ${await signAccessToken({ sub: lenderUser.id, role: "LENDER", roles: ["LENDER"] })}`;
   return { lenderUser, secret, lenderCompany, lenderAuth };
 }

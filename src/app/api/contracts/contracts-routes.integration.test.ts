@@ -8,7 +8,7 @@ import { POST as addFeeRoute } from "@/app/api/contracts/[id]/terms/[termsId]/fe
 import { GET, POST } from "@/app/api/contracts/route";
 import { signAccessToken } from "@/auth/jwt";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestUserWithTwoFactor, issueAccessTokenFor, linkBorrowerToLenderCompany, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestUserWithTwoFactor, issueAccessTokenFor, linkBorrowerToLenderCompany, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import * as emailLib from "@/lib/email";
 
 const LENDER_PASSWORD = "LenderClave123!";
@@ -54,6 +54,7 @@ async function createTestLenderCompanyWithTwoFactor(einPrefix: string) {
       createdByUserId: lenderUser.id,
     },
   });
+  await verifyTestLenderCompany(lenderCompany.id, lenderCompany.createdByUserId);
   return { lenderUser, secret, lenderCompany };
 }
 

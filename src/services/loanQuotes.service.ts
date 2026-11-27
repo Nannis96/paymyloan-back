@@ -7,6 +7,7 @@ import { notifyBorrowerProfile, notifyLenderCompany } from "@/lib/notify";
 import { addMonths } from "@/services/amortization.service";
 import { createContractFromLoanQuote } from "@/services/contracts.service";
 import { assertNotSelfLending } from "@/services/selfDealing.service";
+import { assertLenderCompanyVerified } from "@/services/verifications.service";
 import type { ContractTermsInput } from "@/validations/contracts.validation";
 import type { SubmitLoanQuoteInput } from "@/validations/loanQuotes.validation";
 
@@ -67,6 +68,7 @@ export async function submitQuote(userId: string, loanRequestId: string, input: 
   const lenderCompanyId = await resolveTargetLenderCompanyId(userId, input.lenderCompanyId);
   const loanRequest = await requireQuotableLoanRequest(lenderCompanyId, loanRequestId);
   await assertNotSelfLending(lenderCompanyId, [loanRequest.borrowerProfileId]);
+  await assertLenderCompanyVerified(lenderCompanyId);
 
   const existing = await prisma.loanQuote.findUnique({
     where: { loanRequestId_lenderCompanyId: { loanRequestId, lenderCompanyId } },

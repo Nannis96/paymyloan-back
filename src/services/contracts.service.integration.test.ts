@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestLenderCompany, linkBorrowerToLenderCompany, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestLenderCompany, linkBorrowerToLenderCompany, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import { AppError } from "@/errors/AppError";
 import * as emailLib from "@/lib/email";
 import { generateAmortizationSchedule } from "@/services/amortization.service";
@@ -50,7 +50,7 @@ describe("contracts.service (Fase 6)", () => {
 
   it("BE-051 (D-P6-1): Lender con 2 LenderCompany sin lenderCompanyId -> 400; con una ajena -> 404", async () => {
     const { lenderUser, lenderProfile } = await createTestLenderCompany();
-    await prisma.lenderCompany.create({
+    const extraCompany = await prisma.lenderCompany.create({
       data: {
         lenderProfileId: lenderProfile.id,
         companyName: "Segunda Empresa",
@@ -62,6 +62,7 @@ describe("contracts.service (Fase 6)", () => {
         createdByUserId: lenderUser.id,
       },
     });
+    await verifyTestLenderCompany(extraCompany.id, extraCompany.createdByUserId);
 
     const withoutCompanyId = await contractsService.createContract(lenderUser.id, { property: property(), terms: terms() }).catch((e) => e);
     expect(withoutCompanyId).toBeInstanceOf(AppError);
@@ -252,7 +253,7 @@ describe("contracts.service (Fase 6)", () => {
     // `dualUser` adquiere el rol LENDER (D-P7-1, become-lender) con su
     // propia empresa.
     const dualUserLenderProfile = await prisma.lenderProfile.create({ data: { userId: dualUser.id, createdByAdminId: null } });
-    await prisma.lenderCompany.create({
+    const extraCompany = await prisma.lenderCompany.create({
       data: {
         lenderProfileId: dualUserLenderProfile.id,
         companyName: "Dual User Capital",
@@ -264,6 +265,7 @@ describe("contracts.service (Fase 6)", () => {
         createdByUserId: dualUser.id,
       },
     });
+    await verifyTestLenderCompany(extraCompany.id, extraCompany.createdByUserId);
 
     const error = await contractsService
       .createContract(dualUser.id, { property: sharedProperty, terms: terms() })
@@ -287,7 +289,7 @@ describe("contracts.service (Fase 6)", () => {
     await prisma.contract.update({ where: { id: originalContract.id }, data: { status: "PAID_OFF", paidOffAt: new Date() } });
 
     const dualUserLenderProfile = await prisma.lenderProfile.create({ data: { userId: dualUser.id, createdByAdminId: null } });
-    await prisma.lenderCompany.create({
+    const extraCompany = await prisma.lenderCompany.create({
       data: {
         lenderProfileId: dualUserLenderProfile.id,
         companyName: "Dual User Capital 2",
@@ -299,6 +301,7 @@ describe("contracts.service (Fase 6)", () => {
         createdByUserId: dualUser.id,
       },
     });
+    await verifyTestLenderCompany(extraCompany.id, extraCompany.createdByUserId);
 
     const contract = await contractsService.createContract(dualUser.id, { property: sharedProperty, terms: terms() });
     expect(contract.status).toBe("DRAFT");

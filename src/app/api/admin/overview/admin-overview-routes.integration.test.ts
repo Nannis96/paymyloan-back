@@ -115,7 +115,7 @@ describe("GET /api/admin/overview (AD-001)", () => {
     expect(alert).toMatchObject({ type: "LATE_PAYMENT", severity: "red", detail: "15 days past due" });
 
     const signup = data.recentSignups.find((user: { userId: string }) => user.userId === lenderUser.id);
-    expect(signup.verification).toBeNull(); // nunca envió una solicitud
+    expect(signup.verification).toBe("APPROVED"); // la fixture nace verificada (D-A13)
     expect(signup.dealsCount).toBe(3); // ACTIVE + DELINQUENT + PENDING_ACCEPTANCE; el DRAFT no cuenta
   });
 });

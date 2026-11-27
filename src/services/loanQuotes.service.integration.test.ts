@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/db/prisma";
-import { createTestBorrower, createTestLenderCompany, resetPhase1Tables } from "@/db/testFixtures";
+import { createTestBorrower, createTestLenderCompany, resetPhase1Tables, verifyTestLenderCompany } from "@/db/testFixtures";
 import { AppError } from "@/errors/AppError";
 import * as contractsService from "@/services/contracts.service";
 import * as loanQuotesService from "@/services/loanQuotes.service";
@@ -69,6 +69,40 @@ describe("loanQuotes.service (Fase 13)", () => {
     expect(all).toBe(1);
   });
 
+  it("D-A13: una empresa sin verificar no puede cotizar, crear un contrato ni ser aceptada", async () => {
+    const { user: borrowerUser } = await createTestBorrower();
+    const loanRequest = await publishedLoanRequest(borrowerUser.id);
+    const { lenderUser, lenderCompany } = await createTestLenderCompany();
+    const quote = await loanQuotesService.submitQuote(lenderUser.id, loanRequest.id, quotePayload());
+    const where = { lenderCompanyId: lenderCompany.id };
+
+    // PENDING y REJECTED no alcanzan: solo APPROVED.
+    for (const status of ["PENDING", "REJECTED"] as const) {
+      await prisma.verificationRequest.updateMany({ where, data: { status } });
+
+      const quoting = await loanQuotesService.submitQuote(lenderUser.id, loanRequest.id, quotePayload()).catch((e) => e);
+      expect(quoting.code).toBe("LENDER_COMPANY_NOT_VERIFIED");
+      const creating = await contractsService
+        .createContract(lenderUser.id, {
+          property: requestPayload().property,
+          terms: {
+            structure: "AMORTIZED", principalAmount: 100_000, interestRate: 10, dayCountConvention: "THIRTY_360", amortizationTermMonths: 12,
+            firstPaymentDate: new Date("2026-07-01T00:00:00.000Z"), paymentDueDay: 1, maturityDate: new Date("2027-06-01T00:00:00.000Z"),
+            lateFeeType: "FLAT", lateFeeAmount: 50, gracePeriodDays: 10,
+          },
+        })
+        .catch((e) => e);
+      expect(creating.code).toBe("LENDER_COMPANY_NOT_VERIFIED");
+      const selecting = await loanQuotesService.selectQuote(borrowerUser.id, loanRequest.id, quote.id).catch((e) => e);
+      expect(selecting.code).toBe("LENDER_COMPANY_NOT_VERIFIED");
+    }
+
+    // El rechazo no deja nada a medias: la cotización sigue disponible y no nació ningún contrato.
+    expect((await prisma.loanQuote.findUniqueOrThrow({ where: { id: quote.id } })).status).toBe("SUBMITTED");
+    expect(await prisma.contract.count({ where })).toBe(0);
+    expect(await prisma.property.count({ where })).toBe(0);
+  });
+
   it("BE-045-style multi-empresa: sin lenderCompanyId y 2 empresas -> 400; con una ajena -> 404", async () => {
     const { user: borrowerUser } = await createTestBorrower();
     const loanRequest = await publishedLoanRequest(borrowerUser.id);
@@ -86,6 +120,7 @@ describe("loanQuotes.service (Fase 13)", () => {
         createdByUserId: lenderUser.id,
       },
     });
+    await verifyTestLenderCompany(secondCompany.id, secondCompany.createdByUserId);
 
     const withoutCompanyId = await loanQuotesService.submitQuote(lenderUser.id, loanRequest.id, quotePayload()).catch((e) => e);
     expect(withoutCompanyId).toBeInstanceOf(AppError);
@@ -204,6 +239,7 @@ describe("loanQuotes.service (Fase 13)", () => {
         createdByUserId: user.id,
       },
     });
+    await verifyTestLenderCompany(lenderCompany.id, lenderCompany.createdByUserId);
     return { user, borrowerProfile, lenderCompany };
   }
 
