@@ -25,6 +25,7 @@ describe("assertRequiredInProduction (BE-002)", () => {
         JWT_REFRESH_SECRET: "y",
         DATABASE_URL: "postgresql://...",
         DOCUMENTS_MASTER_KEY: "z",
+        EIN_ENCRYPTION_KEY: "w",
       }),
     ).not.toThrow();
   });

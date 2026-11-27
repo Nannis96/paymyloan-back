@@ -319,7 +319,8 @@ model LenderCompany {
   lenderProfile   LenderProfile @relation(fields: [lenderProfileId], references: [id], onDelete: Restrict)
 
   companyName String
-  ein         String @unique // formato XX-XXXXXXX; validación de formato en Zod (Fase 4) — ver riesgo #13/#14
+  ein         String // cifrado (src/lib/einCrypto.ts); formato XX-XXXXXXX validado en Zod antes de cifrar
+  einHash     String? @unique // HMAC del EIN: unicidad (riesgo #13/#14). Null solo en filas previas a scripts/encrypt-eins.ts
 
   contactPhone String?
   addressLine1 String
@@ -929,7 +930,7 @@ model VerificationRequest {
 
   entityName       String
   entityType       EntityType
-  ein              String // formato XX-XXXXXXX, validado en Zod
+  ein              String // cifrado (src/lib/einCrypto.ts); formato XX-XXXXXXX validado en Zod
   stateOfFormation String     @db.VarChar(2)
   signatoryName    String?
   signatoryTitle   String?

@@ -2,6 +2,7 @@ import type { Prisma, VerificationRequest } from "@prisma/client";
 import { prisma } from "@/db/prisma";
 import { AppError } from "@/errors/AppError";
 import { logAuditEvent } from "@/lib/audit";
+import { decryptEin, encryptEin } from "@/lib/einCrypto";
 import { buildPaginatedResult, type PaginatedResult } from "@/validations/pagination";
 import type { ListVerificationsQuery, SubmitVerificationInput } from "@/validations/verifications.validation";
 
@@ -10,6 +11,8 @@ import type { ListVerificationsQuery, SubmitVerificationInput } from "@/validati
 // columna en la empresa/perfil que se pueda desincronizar. Una LenderCompany
 // sin verificar no puede cotizar ni entrar en un Contract (D-A13, reemplaza
 // a D-A10 para el lado lender); para BorrowerProfile sigue siendo informativa.
+
+const decrypted = <T extends { ein: string }>(request: T): T => ({ ...request, ein: decryptEin(request.ein) });
 
 type Subject = { lenderCompanyId: string } | { borrowerProfileId: string };
 
@@ -51,7 +54,7 @@ async function submit(subject: Subject, userId: string, input: SubmitVerificatio
   if (open?.status === "APPROVED") throw new AppError("This entity is already verified", 409, "VERIFICATION_ALREADY_APPROVED");
   if (open) throw new AppError("A verification request is already pending review", 409, "VERIFICATION_PENDING");
 
-  const request = await prisma.verificationRequest.create({ data: { ...subject, ...input, submittedByUserId: userId } });
+  const request = await prisma.verificationRequest.create({ data: { ...subject, ...input, ein: encryptEin(input.ein), submittedByUserId: userId } });
   await logAuditEvent({
     action: "VERIFICATION_SUBMITTED",
     entityType: "VerificationRequest",
@@ -60,13 +63,14 @@ async function submit(subject: Subject, userId: string, input: SubmitVerificatio
     lenderCompanyId: request.lenderCompanyId ?? undefined,
     metadata: { subject: subjectKind(request) },
   });
-  return request;
+  return decrypted(request);
 }
 
 // La más reciente, o null si nunca se envió una — es lo que el front usa
 // para mostrar el estado (sin verificar / pendiente / verificado / rechazado).
-function latest(subject: Subject): Promise<VerificationRequest | null> {
-  return prisma.verificationRequest.findFirst({ where: subject, orderBy: { createdAt: "desc" } });
+async function latest(subject: Subject): Promise<VerificationRequest | null> {
+  const request = await prisma.verificationRequest.findFirst({ where: subject, orderBy: { createdAt: "desc" } });
+  return request && decrypted(request);
 }
 
 export async function submitLenderVerification(userId: string, companyId: string, input: SubmitVerificationInput) {
@@ -104,7 +108,7 @@ export async function listVerifications(query: ListVerificationsQuery): Promise<
       take: query.pageSize,
     }),
   ]);
-  return buildPaginatedResult(items, total, query);
+  return buildPaginatedResult(items.map(decrypted), total, query);
 }
 
 // `updateMany` con `status: PENDING` en el WHERE: si dos admins revisan la
@@ -129,7 +133,7 @@ async function review(id: string, adminId: string, decision: { status: "APPROVED
     lenderCompanyId: request.lenderCompanyId ?? undefined,
     metadata: { subject: subjectKind(request), ...("rejectionReason" in decision ? { rejectionReason: decision.rejectionReason } : {}) },
   });
-  return request;
+  return decrypted(request);
 }
 
 export function approveVerification(id: string, adminId: string) {

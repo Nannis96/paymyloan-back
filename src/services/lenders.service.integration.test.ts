@@ -1,3 +1,4 @@
+import { decryptEin } from "@/lib/einCrypto";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   createTestAdmin,
@@ -143,7 +144,7 @@ describe("lenders.service (BE-041..044, BE-100, D-P4-5: createLenderCompany/crea
     const { lenderCompany: companyA } = await createTestLenderCompany();
     const { lenderProfile: profileB, lenderCompany: companyB } = await createTestLenderCompany();
 
-    const error = await lendersService.updateLenderCompany(profileB.id, companyB.id, { ein: companyA.ein }, admin.id).catch((e) => e);
+    const error = await lendersService.updateLenderCompany(profileB.id, companyB.id, { ein: decryptEin(companyA.ein) }, admin.id).catch((e) => e);
     expect(error).toBeInstanceOf(AppError);
     expect((error as AppError).code).toBe("EIN_TAKEN");
   });

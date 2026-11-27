@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { env } from "@/config/env";
+import { open, parseKey, seal } from "@/lib/aesGcm";
 
 // PB-002. Cifrado de sobre (envelope) con AES-256-GCM: cada archivo usa su
 // propia clave aleatoria (DEK); la DEK se guarda en la BD cifrada con
@@ -9,7 +10,6 @@ import { env } from "@/config/env";
 // cumplimiento pide custodia/auditoría de la clave — wrapKey/unwrapKey son
 // el único punto a cambiar.
 
-const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
@@ -22,24 +22,7 @@ export interface EncryptedFile {
 }
 
 function masterKey(source = env.documentsMasterKey): Buffer {
-  const key = Buffer.from(source, "base64");
-  if (key.length !== 32) {
-    throw new Error("DOCUMENTS_MASTER_KEY must be 32 bytes encoded in base64");
-  }
-  return key;
-}
-
-function seal(key: Buffer, plaintext: Buffer) {
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, key, iv);
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return { iv, ciphertext, authTag: cipher.getAuthTag() };
-}
-
-function open(key: Buffer, iv: Buffer, ciphertext: Buffer, authTag: Buffer): Buffer {
-  const decipher = createDecipheriv(ALGORITHM, key, iv);
-  decipher.setAuthTag(authTag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return parseKey(source, "DOCUMENTS_MASTER_KEY");
 }
 
 export function encryptFile(plaintext: Buffer, master = masterKey()): EncryptedFile {

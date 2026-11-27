@@ -2,6 +2,7 @@ import { Prisma, type LenderCompany, type LenderProfile, type User } from "@pris
 import { prisma } from "@/db/prisma";
 import { AppError } from "@/errors/AppError";
 import { logAuditEvent } from "@/lib/audit";
+import { decryptEin, einColumns, hashEin } from "@/lib/einCrypto";
 import { type SafeUser, toSafeUser } from "@/services/users.service";
 import type { CreateLenderCompanyInput, LendingPreferences, ListLendersQuery, SendLenderAlertInput, UpdateLenderCompanyInput, UpdateOwnLenderCompanyInput } from "@/validations/lenders.validation";
 import { buildPaginatedResult, type PaginatedResult } from "@/validations/pagination";
@@ -33,7 +34,7 @@ export interface LenderDetail extends LenderListItem {
 
 function mapLenderCompany(company: LenderCompany): LenderCompanySummary {
   const { id, companyName, ein, contactPhone, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status } = company;
-  return { id, companyName, ein, contactPhone, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status };
+  return { id, companyName, ein: decryptEin(ein), contactPhone, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status };
 }
 
 function mapLenderListItem(profile: LenderProfile & { user: User; lenderCompanies: LenderCompany[] }): LenderListItem {
@@ -82,7 +83,7 @@ export async function createLenderCompany(
 ): Promise<LenderCompanySummary> {
   const profile = await requireLenderProfile(lenderProfileId);
 
-  const existingEin = await prisma.lenderCompany.findUnique({ where: { ein: input.ein } });
+  const existingEin = await prisma.lenderCompany.findUnique({ where: { einHash: hashEin(input.ein) } });
   if (existingEin) {
     throw new AppError("A company with that EIN already exists", 409, "EIN_TAKEN");
   }
@@ -91,7 +92,7 @@ export async function createLenderCompany(
     data: {
       lenderProfileId: profile.id,
       companyName: input.companyName,
-      ein: input.ein,
+      ...einColumns(input.ein),
       contactPhone: input.contactPhone,
       addressLine1: input.addressLine1,
       addressLine2: input.addressLine2,
@@ -140,7 +141,7 @@ export async function becomeLender(userId: string, input: CreateLenderCompanyInp
     throw new AppError("You already have a lender profile", 409, "LENDER_PROFILE_ALREADY_EXISTS");
   }
 
-  const existingEin = await prisma.lenderCompany.findUnique({ where: { ein: input.ein } });
+  const existingEin = await prisma.lenderCompany.findUnique({ where: { einHash: hashEin(input.ein) } });
   if (existingEin) {
     throw new AppError("A company with that EIN already exists", 409, "EIN_TAKEN");
   }
@@ -151,7 +152,7 @@ export async function becomeLender(userId: string, input: CreateLenderCompanyInp
       data: {
         lenderProfileId: lenderProfile.id,
         companyName: input.companyName,
-        ein: input.ein,
+        ...einColumns(input.ein),
         contactPhone: input.contactPhone,
         addressLine1: input.addressLine1,
         addressLine2: input.addressLine2,
@@ -195,8 +196,8 @@ export async function updateLenderCompany(
   const profile = await requireLenderProfile(lenderId);
   const company = await requireLenderCompany(profile.id, companyId);
 
-  if (input.ein !== undefined && input.ein !== company.ein) {
-    const existingEin = await prisma.lenderCompany.findUnique({ where: { ein: input.ein } });
+  if (input.ein !== undefined && input.ein !== decryptEin(company.ein)) {
+    const existingEin = await prisma.lenderCompany.findUnique({ where: { einHash: hashEin(input.ein) } });
     if (existingEin) {
       throw new AppError("A company with that EIN already exists", 409, "EIN_TAKEN");
     }
@@ -204,7 +205,7 @@ export async function updateLenderCompany(
 
   const data: Prisma.LenderCompanyUpdateInput = {};
   if (input.companyName !== undefined) data.companyName = input.companyName;
-  if (input.ein !== undefined) data.ein = input.ein;
+  if (input.ein !== undefined) Object.assign(data, einColumns(input.ein));
   if (input.contactPhone !== undefined) data.contactPhone = input.contactPhone;
   if (input.addressLine1 !== undefined) data.addressLine1 = input.addressLine1;
   if (input.addressLine2 !== undefined) data.addressLine2 = input.addressLine2;

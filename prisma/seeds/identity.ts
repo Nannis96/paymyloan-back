@@ -1,3 +1,4 @@
+import { einColumns } from "@/lib/einCrypto";
 import type { Prisma, User, UserRole } from "@prisma/client";
 import { hashPassword } from "@/auth/password";
 import { hashOpaqueToken } from "@/auth/jwt";
@@ -37,7 +38,7 @@ export async function seedIdentity(): Promise<Ctx> {
     const l = ctx.lenders[lenderKey];
     ctx.companies[key] = await prisma.lenderCompany.create({
       data: {
-        lenderProfileId: l.profile.id, companyName: name, ein, addressLine1: `${100 + Object.keys(ctx.companies).length * 50} Congress Ave`,
+        lenderProfileId: l.profile.id, companyName: name, ...einColumns(ein), addressLine1: `${100 + Object.keys(ctx.companies).length * 50} Congress Ave`,
         city: "Austin", state: "TX", postalCode: "78701", createdByUserId: l.user.id, contactPhone: "5125559000", ...extra,
       },
     });

@@ -1,3 +1,4 @@
+import { einColumns } from "@/lib/einCrypto";
 import type { UserRole } from "@prisma/client";
 import { hashPassword } from "@/auth/password";
 import { generateCodeForTesting, generateSecret } from "@/auth/totp";
@@ -101,7 +102,7 @@ export async function createTestLenderCompany(overrides: { companyName?: string 
     data: {
       lenderProfileId: lenderProfile.id,
       companyName: overrides.companyName ?? `Test Lending Co ${unique("co")}`,
-      ein: unique("ein"),
+      ...einColumns(unique("ein")),
       addressLine1: "123 Main St",
       city: "Austin",
       state: "TX",

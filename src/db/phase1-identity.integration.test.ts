@@ -1,3 +1,4 @@
+import { einColumns } from "@/lib/einCrypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/db/prisma";
 import {
@@ -73,7 +74,7 @@ describe("Fase 1 — identidad y tenancy", () => {
       data: {
         lenderProfileId: lenderProfile.id,
         companyName: "Dup Co A",
-        ein: sharedEin,
+        ...einColumns(sharedEin),
         addressLine1: "1 A St",
         city: "Austin",
         state: "TX",
@@ -87,7 +88,7 @@ describe("Fase 1 — identidad y tenancy", () => {
         data: {
           lenderProfileId: lenderProfile.id,
           companyName: "Dup Co B",
-          ein: sharedEin,
+          ...einColumns(sharedEin),
           addressLine1: "1 B St",
           city: "Austin",
           state: "TX",

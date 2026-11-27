@@ -39,11 +39,13 @@ services:
       - path: .env
         required: false
     environment:
+      # production: sin EIN_ENCRYPTION_KEY el job falla en vez de cifrar con la clave de dev.
+      NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-paymyloan}:${POSTGRES_PASSWORD:-paymyloan}@db:5432/${POSTGRES_DB:-paymyloan}?schema=public
     depends_on:
       db:
         condition: service_healthy
-    command: pnpm exec prisma migrate deploy
+    command: sh -c "pnpm exec prisma migrate deploy && pnpm exec tsx scripts/encrypt-eins.ts"
 
   api:
     build:

@@ -1,3 +1,4 @@
+import { encryptEin } from "@/lib/einCrypto";
 import type { EntityType } from "@prisma/client";
 import { prisma } from "@/db/prisma";
 import type { NotificationEntityType, NotificationType } from "@/lib/notify";
@@ -32,7 +33,7 @@ async function seedVerifications(ctx: Ctx) {
     const vr = await prisma.verificationRequest.create({
       data: {
         lenderCompanyId: v.co ? ctx.companies[v.co].id : null, borrowerProfileId: v.b ? ctx.borrowers[v.b].profile.id : null,
-        status: v.status, entityName: v.name, entityType: v.type, ein: v.ein, stateOfFormation: "TX",
+        status: v.status, entityName: v.name, entityType: v.type, ein: encryptEin(v.ein), stateOfFormation: "TX",
         signatoryName: submitter.name, signatoryTitle: "Managing Member", submittedByUserId: submitter.id,
         reviewedByUserId: reviewed ? ctx.admin.id : null, reviewedAt: reviewed ? daysFromNow(-5) : null, rejectionReason: v.reason,
       },

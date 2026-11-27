@@ -11,7 +11,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 // inseguros para no bloquear el flujo local (nunca llegan a producción,
 // justamente porque ahí sí se exige el valor real).
 
-export const REQUIRED_IN_PRODUCTION = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "DATABASE_URL", "DOCUMENTS_MASTER_KEY"] as const;
+export const REQUIRED_IN_PRODUCTION = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "DATABASE_URL", "DOCUMENTS_MASTER_KEY", "EIN_ENCRYPTION_KEY"] as const;
 
 export function assertRequiredInProduction(source: NodeJS.ProcessEnv): void {
   if (source.NODE_ENV !== "production") return;
@@ -88,6 +88,10 @@ export const env = {
   s3Bucket: process.env.S3_BUCKET ?? "paymyloan-bucket",
   // 32 bytes en base64. Placeholder de dev = "dev-insecure-documents-key-32byt".
   documentsMasterKey: readSecret("DOCUMENTS_MASTER_KEY", "ZGV2LWluc2VjdXJlLWRvY3VtZW50cy1rZXktMzJieXQ="),
+
+  // Cifrado del EIN (src/lib/einCrypto.ts). 32 bytes en base64. Placeholder
+  // de dev = "dev-insecure-ein-key-32-bytes!!!".
+  einEncryptionKey: readSecret("EIN_ENCRYPTION_KEY", "ZGV2LWluc2VjdXJlLWVpbi1rZXktMzItYnl0ZXMhISE="),
 
   // RentCast (autollenado de Property en Submit Deal). Opcional: sin key el lookup responde 503.
   rentcastApiKey: process.env.RENTCAST_API_KEY ?? "",
