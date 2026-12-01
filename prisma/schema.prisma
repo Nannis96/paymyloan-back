@@ -878,11 +878,38 @@ model LoanQuote {
   submittedByUserId String @db.Uuid
   submittedByUser   User   @relation("LoanQuoteSubmittedBy", fields: [submittedByUserId], references: [id])
 
+  // Primera vez que el Deudor pidió negociar: desde ahí esa LenderCompany ve
+  // la dirección completa (mientras la cotización siga SUBMITTED).
+  negotiationStartedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  rounds LoanQuoteRound[]
+
   @@unique([loanRequestId, lenderCompanyId])
   @@map("loan_quotes")
+}
+
+// Historial de la negociación, de solo inserción. LoanQuote guarda siempre la
+// oferta vigente del Prestamista; acá queda cada propuesta de ambas partes.
+model LoanQuoteRound {
+  id String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+
+  loanQuoteId String    @db.Uuid
+  loanQuote   LoanQuote @relation(fields: [loanQuoteId], references: [id], onDelete: Cascade)
+
+  authorRole MessageSenderRole
+
+  principalAmount        Decimal @db.Decimal(14, 2)
+  interestRate           Decimal @db.Decimal(6, 3)
+  amortizationTermMonths Int
+  message                String?
+
+  createdAt DateTime @default(now())
+
+  @@index([loanQuoteId, createdAt])
+  @@map("loan_quote_rounds")
 }
 
 // -----------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import { createTestBorrower, createTestLenderCompany, resetPhase1Tables, verifyT
 import { AppError } from "@/errors/AppError";
 import * as contractsService from "@/services/contracts.service";
 import * as loanQuotesService from "@/services/loanQuotes.service";
+import * as messagingService from "@/services/messaging.service";
 import * as loanRequestsService from "@/services/loanRequests.service";
 import type { CreateLoanRequestInput } from "@/validations/loanRequests.validation";
 import type { SubmitLoanQuoteInput } from "@/validations/loanQuotes.validation";
@@ -55,18 +56,75 @@ describe("loanQuotes.service (Fase 13)", () => {
     expect(quote.status).toBe("SUBMITTED");
   });
 
-  it("reemplaza la propia cotización en la misma fila mientras SUBMITTED (no crea una segunda)", async () => {
+  it("la contraoferta usa la misma fila, conserva la primera oferta en el historial y no se acepta una versión vieja", async () => {
     const { user: borrowerUser } = await createTestBorrower();
     const loanRequest = await publishedLoanRequest(borrowerUser.id);
     const lender = await createTestLenderCompany();
+    const submit = (interestRate: number) => loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload({ interestRate }));
 
-    const first = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload({ interestRate: 9 }));
-    const second = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload({ interestRate: 8.5 }));
-    expect(second.id).toBe(first.id);
-    expect(second.interestRate.toFixed(2)).toBe("8.50");
+    const first = await submit(9);
+    const [seen] = await prisma.loanQuoteRound.findMany({ where: { loanQuoteId: first.id } });
 
-    const all = await prisma.loanQuote.count({ where: { loanRequestId: loanRequest.id } });
-    expect(all).toBe(1);
+    // Sin que el Deudor haya pedido negociar.
+    const counter = await submit(8.5);
+    expect(counter.id).toBe(first.id);
+    expect(counter.interestRate.toFixed(2)).toBe("8.50");
+    expect(await prisma.loanQuote.count({ where: { loanRequestId: loanRequest.id } })).toBe(1);
+    const history = await prisma.loanQuoteRound.findMany({ where: { loanQuoteId: first.id }, orderBy: { createdAt: "asc" } });
+    expect(history.map((round) => round.interestRate.toNumber())).toEqual([9, 8.5]);
+    // Contraofertar no abre la dirección: eso solo lo hace el Deudor al negociar.
+    expect((await loanRequestsService.getMarketplaceLoanRequest(lender.lenderUser.id, loanRequest.id)).property.addressLine1).toBe("");
+
+    const stale = await loanQuotesService.selectQuote(borrowerUser.id, loanRequest.id, first.id, seen.id).catch((e) => e);
+    expect(stale.code).toBe("QUOTE_CHANGED");
+  });
+
+  it("el chat oculta nombre y correo del Deudor hasta que el contrato sale de DRAFT", async () => {
+    const { user: borrowerUser } = await createTestBorrower();
+    const loanRequest = await publishedLoanRequest(borrowerUser.id);
+    const lender = await createTestLenderCompany();
+    const quote = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload());
+    await messagingService.sendFromBorrower(borrowerUser.id, { lenderCompanyId: lender.lenderCompany.id, body: "Hi" });
+    const thread = async () => (await messagingService.listThreadsForLender(lender.lenderUser.id))[0].borrowerProfile;
+
+    expect((await thread())?.user).toBeNull();
+    const { contractId } = await loanQuotesService.selectQuote(borrowerUser.id, loanRequest.id, quote.id);
+    expect((await thread())?.user).toBeNull();
+    await prisma.contract.update({ where: { id: contractId }, data: { status: "ACTIVE" } });
+    expect((await thread())?.user?.email).toBe(borrowerUser.email);
+  });
+
+  it("negociación: la dirección se abre solo para ese Lender, queda el historial y una oferta caída lo bloquea", async () => {
+    const { user: borrowerUser } = await createTestBorrower();
+    const loanRequest = await publishedLoanRequest(borrowerUser.id);
+    const lender = await createTestLenderCompany();
+    const rival = await createTestLenderCompany();
+    const quote = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload());
+    await loanQuotesService.submitQuote(rival.lenderUser.id, loanRequest.id, quotePayload());
+    const view = (userId: string) => loanRequestsService.getMarketplaceLoanRequest(userId, loanRequest.id);
+
+    expect((await view(lender.lenderUser.id)).property.addressLine1).toBe("");
+
+    await loanQuotesService.negotiateQuote(borrowerUser.id, loanRequest.id, quote.id, {
+      principalAmount: 150_000, interestRate: 8, amortizationTermMonths: 18,
+    });
+    const opened = await view(lender.lenderUser.id);
+    expect(opened.property.addressLine1).toBe("9 Rehab Ave");
+    expect(opened.borrowerProfileId).toBeNull();
+    expect(opened._count.quotes).toBe(2);
+    // La oferta vigente no cambia con la respuesta del Deudor.
+    expect(opened.quotes[0].principalAmount.toNumber()).toBe(160_000);
+    expect(opened.quotes[0].rounds.map((round) => round.authorRole)).toEqual(["LENDER", "BORROWER"]);
+    expect((await view(rival.lenderUser.id)).property.addressLine1).toBe("");
+
+    await loanQuotesService.withdrawQuote(lender.lenderUser.id, loanRequest.id);
+    expect((await view(lender.lenderUser.id)).property.addressLine1).toBe("");
+    const again = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload()).catch((e) => e);
+    expect(again.code).toBe("LOAN_QUOTE_CLOSED");
+    const reopen = await loanQuotesService
+      .negotiateQuote(borrowerUser.id, loanRequest.id, quote.id, { principalAmount: 150_000, interestRate: 8, amortizationTermMonths: 18 })
+      .catch((e) => e);
+    expect(reopen.code).toBe("QUOTE_NOT_SUBMITTED");
   });
 
   it("D-A13: una empresa sin verificar no puede cotizar, crear un contrato ni ser aceptada", async () => {

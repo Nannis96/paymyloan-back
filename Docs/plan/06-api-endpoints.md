@@ -209,7 +209,7 @@ Ver [`D-A9`](00-contradicciones-y-decisiones.md#decisiones-2026-09-25-ronda-admi
 
 ## 6.17 Mensajería (nuevo, 2026-09-28, [Fase 17](fases/fase-17-messaging.md))
 
-Chat directo Lender ↔ Borrower, habilitado solo si hay una `LoanQuote` `SUBMITTED` en negociación o un `Contract` fuera de `DRAFT` entre ambos (`messaging.service.ts#canMessage`, único lugar que decide la regla). Una vez habilitado, no se vuelve a apagar por cambio de estado del contrato. Sin `Conversation` propia: el "hilo" es todo `Message` de un mismo `(lenderCompanyId, borrowerProfileId)`. Ningún endpoint exige 2FA (no es una escritura de negocio en el sentido de `D-P3-1`).
+En la lista de hilos del Lender, `borrowerProfile.user` (nombre y correo) llega `null` hasta que haya un `Contract` fuera de `DRAFT`. Chat directo Lender ↔ Borrower, habilitado solo si hay una `LoanQuote` `SUBMITTED` en negociación o un `Contract` fuera de `DRAFT` entre ambos (`messaging.service.ts#canMessage`, único lugar que decide la regla). Una vez habilitado, no se vuelve a apagar por cambio de estado del contrato. Sin `Conversation` propia: el "hilo" es todo `Message` de un mismo `(lenderCompanyId, borrowerProfileId)`. Ningún endpoint exige 2FA (no es una escritura de negocio en el sentido de `D-P3-1`).
 
 | Método | Ruta | Rol | Notas |
 |---|---|---|---|

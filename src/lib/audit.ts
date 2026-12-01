@@ -68,6 +68,7 @@ export type AuditAction =
   | "LOAN_REQUEST_TARGET_REMOVED"
   | "LOAN_QUOTE_SUBMITTED"
   | "LOAN_QUOTE_WITHDRAWN"
+  | "LOAN_QUOTE_NEGOTIATED"
   | "LOAN_QUOTE_SELECTED"
   // Verificación de entidades (Fase 16, AD-003)
   | "VERIFICATION_SUBMITTED"

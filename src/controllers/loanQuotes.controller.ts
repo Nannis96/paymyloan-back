@@ -3,7 +3,7 @@ import { withAuth } from "@/middlewares/withAuth";
 import { withRole } from "@/middlewares/withRole";
 import * as loanQuotesService from "@/services/loanQuotes.service";
 import { parseOrThrow } from "@/validations/parse";
-import { submitLoanQuoteSchema } from "@/validations/loanQuotes.validation";
+import { negotiateLoanQuoteSchema, selectLoanQuoteSchema, submitLoanQuoteSchema } from "@/validations/loanQuotes.validation";
 
 // PB-026: /api/marketplace/loan-requests/:id/quotes — LENDER, escritura
 // exige 2FA (D-P3-1).
@@ -38,8 +38,15 @@ export async function listReceivedQuotes(request: Request, loanRequestId: string
   return loanQuotesService.listReceivedQuotes(session.userId, loanRequestId);
 }
 
-export async function selectQuote(request: Request, loanRequestId: string, quoteId: string) {
+export async function negotiateQuote(request: Request, loanRequestId: string, quoteId: string, body: unknown) {
+  const session = await requireBorrowerSession(request);
+  const input = parseOrThrow(negotiateLoanQuoteSchema, body);
+  return loanQuotesService.negotiateQuote(session.userId, loanRequestId, quoteId, input);
+}
+
+export async function selectQuote(request: Request, loanRequestId: string, quoteId: string, body: unknown) {
   const session = await requireBorrowerSession(request);
   await requireActiveSubscription(session);
-  return loanQuotesService.selectQuote(session.userId, loanRequestId, quoteId);
+  const { offerRoundId } = parseOrThrow(selectLoanQuoteSchema, body);
+  return loanQuotesService.selectQuote(session.userId, loanRequestId, quoteId, offerRoundId);
 }

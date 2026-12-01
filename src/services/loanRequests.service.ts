@@ -259,7 +259,12 @@ export async function removeLoanRequestTarget(userId: string, id: string, lender
 function marketplaceInclude(companyIds: string[]) {
   return {
     ...loanRequestInclude,
-    quotes: { where: { lenderCompanyId: { in: companyIds } }, include: { lenderCompany: { select: { id: true, companyName: true } } } },
+    quotes: {
+      where: { lenderCompanyId: { in: companyIds } },
+      include: { lenderCompany: { select: { id: true, companyName: true } }, rounds: { orderBy: { createdAt: "asc" } } },
+    },
+    // Cuántas ofertas vivas hay en total (solo el número).
+    _count: { select: { quotes: { where: { status: "SUBMITTED" } } } },
   } satisfies Prisma.LoanRequestInclude;
 }
 
@@ -278,8 +283,16 @@ async function requireOwnedLenderCompanyIds(userId: string): Promise<string[]> {
 // dirección exacta en listados — solo tras seleccionar una cotización. Un
 // LoanRequest PRIVATE ya fue compartido a propósito con ese Lender puntual
 // (LoanRequestLenderTarget), así que no aplica el enmascarado ahí.
-function maskLoanRequestForMarketplace<T extends LoanRequestDetail>(loanRequest: T) {
+// Excepción: si el Deudor abrió la negociación con este Lender (y sigue viva),
+// se muestra la dirección — la identidad del Deudor sigue oculta. `quotes`
+// ya viene filtrado a las empresas del Lender (marketplaceInclude).
+type MarketplaceLoanRequest = LoanRequestDetail & { quotes: { status: string; negotiationStartedAt: Date | null }[] };
+
+function maskLoanRequestForMarketplace<T extends MarketplaceLoanRequest>(loanRequest: T) {
   if (loanRequest.visibility !== "PUBLIC") return loanRequest;
+  if (loanRequest.quotes.some((quote) => quote.status === "SUBMITTED" && quote.negotiationStartedAt)) {
+    return { ...loanRequest, borrowerProfileId: null as unknown as string };
+  }
   return {
     ...loanRequest,
     borrowerProfileId: null as unknown as string,

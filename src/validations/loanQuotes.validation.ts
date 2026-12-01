@@ -18,3 +18,11 @@ export const submitLoanQuoteSchema = z.object({
   expiresAt: z.coerce.date().optional(),
 });
 export type SubmitLoanQuoteInput = z.infer<typeof submitLoanQuoteSchema>;
+
+// Condiciones que el Deudor estaría dispuesto a aceptar.
+export const negotiateLoanQuoteSchema = submitLoanQuoteSchema
+  .pick({ principalAmount: true, interestRate: true, amortizationTermMonths: true, message: true });
+export type NegotiateLoanQuoteInput = z.infer<typeof negotiateLoanQuoteSchema>;
+
+// `offerRoundId`: la oferta que el Deudor tenía en pantalla al aceptar.
+export const selectLoanQuoteSchema = z.object({ offerRoundId: uuid.optional() });

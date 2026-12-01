@@ -56,16 +56,20 @@ async function requireOwnBorrowerProfile(userId: string): Promise<{ id: string }
 // una vez cierto, se queda cierto para siempre (D2: PAID_OFF/CANCELLED
 // siguen habilitando, no se vuelve a evaluar en cada envío contra el estado
 // actual del contrato). Único lugar que hay que tocar si la regla cambia.
+function findRealLoan(lenderCompanyId: string, borrowerProfileId: string) {
+  return prisma.contract.findFirst({
+    where: { lenderCompanyId, status: { not: "DRAFT" }, deletedAt: null, borrowers: { some: { borrowerProfileId } } },
+    select: { id: true },
+  });
+}
+
 async function canMessage(lenderCompanyId: string, borrowerProfileId: string): Promise<boolean> {
   const [activeQuote, realLoan] = await Promise.all([
     prisma.loanQuote.findFirst({
       where: { lenderCompanyId, status: "SUBMITTED", loanRequest: { borrowerProfileId } },
       select: { id: true },
     }),
-    prisma.contract.findFirst({
-      where: { lenderCompanyId, status: { not: "DRAFT" }, deletedAt: null, borrowers: { some: { borrowerProfileId } } },
-      select: { id: true },
-    }),
+    findRealLoan(lenderCompanyId, borrowerProfileId),
   ]);
   return activeQuote !== null || realLoan !== null;
 }
@@ -108,7 +112,8 @@ export async function sendFromBorrower(userId: string, input: SendMessageAsBorro
 }
 
 interface LenderThreadSummary {
-  borrowerProfile: { id: string; user: { name: string; email: string } } | null;
+  // `user` es null mientras no haya un préstamo fuera de DRAFT: identidad oculta.
+  borrowerProfile: { id: string; user: { name: string; email: string } | null } | null;
   lastMessage: Message;
   unreadCount: number;
 }
@@ -133,12 +138,13 @@ export async function listThreadsForLender(userId: string): Promise<LenderThread
   const threads = await Promise.all(
     pairs.map(async ({ lenderCompanyId, borrowerProfileId }) => {
       const where = { lenderCompanyId, borrowerProfileId };
-      const [lastMessage, unreadCount, borrowerProfile] = await Promise.all([
+      const [lastMessage, unreadCount, borrowerProfile, realLoan] = await Promise.all([
         prisma.message.findFirstOrThrow({ where, orderBy: { createdAt: "desc" } }),
         prisma.message.count({ where: { ...where, senderRole: "BORROWER", readAt: null } }),
         prisma.borrowerProfile.findUnique({ where: { id: borrowerProfileId }, select: { id: true, user: { select: { name: true, email: true } } } }),
+        findRealLoan(lenderCompanyId, borrowerProfileId),
       ]);
-      return { borrowerProfile, lastMessage, unreadCount };
+      return { borrowerProfile: borrowerProfile && !realLoan ? { ...borrowerProfile, user: null } : borrowerProfile, lastMessage, unreadCount };
     }),
   );
 

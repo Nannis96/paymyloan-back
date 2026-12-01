@@ -9,7 +9,7 @@ import { createContractFromLoanQuote } from "@/services/contracts.service";
 import { assertNotSelfLending } from "@/services/selfDealing.service";
 import { assertLenderCompanyVerified } from "@/services/verifications.service";
 import type { ContractTermsInput } from "@/validations/contracts.validation";
-import type { SubmitLoanQuoteInput } from "@/validations/loanQuotes.validation";
+import type { NegotiateLoanQuoteInput, SubmitLoanQuoteInput } from "@/validations/loanQuotes.validation";
 
 // D-P6-1/D-P4-1: mismo patrón de resolución multi-empresa ya usado en
 // contracts.service.ts, duplicado acá a propósito (convención del repo,
@@ -62,8 +62,8 @@ async function requireQuotableLoanRequest(lenderCompanyId: string, loanRequestId
   return loanRequest;
 }
 
-// PB-026. Crea o reemplaza (mientras siga SUBMITTED) la cotización propia —
-// nunca una segunda fila, @@unique([loanRequestId, lenderCompanyId]).
+// PB-026. Crea la cotización propia o, mientras siga SUBMITTED, la actualiza con una
+// contraoferta (cada envío queda en `rounds`). Nunca hay una segunda fila, @@unique([loanRequestId, lenderCompanyId]).
 export async function submitQuote(userId: string, loanRequestId: string, input: SubmitLoanQuoteInput): Promise<LoanQuote> {
   const lenderCompanyId = await resolveTargetLenderCompanyId(userId, input.lenderCompanyId);
   const loanRequest = await requireQuotableLoanRequest(lenderCompanyId, loanRequestId);
@@ -76,6 +76,16 @@ export async function submitQuote(userId: string, loanRequestId: string, input: 
   if (existing && (existing.status === "SELECTED" || existing.status === "DECLINED")) {
     throw new AppError("This loan request is no longer accepting quotes", 409, "LOAN_REQUEST_ALREADY_MATCHED");
   }
+  // Una oferta caída (retirada/vencida) cierra la solicitud para ese Lender,
+  // con cualquiera de sus empresas.
+  const companyIds = (await requireOwnedLenderCompanies(userId)).map((company) => company.id);
+  const closed = await prisma.loanQuote.findFirst({
+    where: { loanRequestId, lenderCompanyId: { in: companyIds }, status: { not: "SUBMITTED" } },
+    select: { id: true },
+  });
+  if (closed) {
+    throw new AppError("Your previous offer on this loan request was closed — you can't send another one", 409, "LOAN_QUOTE_CLOSED");
+  }
 
   const data = {
     structure: input.structure,
@@ -87,18 +97,27 @@ export async function submitQuote(userId: string, loanRequestId: string, input: 
     expiresAt: input.expiresAt,
     status: "SUBMITTED" as const,
   };
+  const rounds = {
+    create: {
+      authorRole: "LENDER" as const,
+      principalAmount: input.principalAmount,
+      interestRate: input.interestRate,
+      amortizationTermMonths: input.amortizationTermMonths,
+      message: input.message,
+    },
+  };
 
   const quote = existing
     ? await prisma.loanQuote.update({
         where: { loanRequestId_lenderCompanyId: { loanRequestId, lenderCompanyId } },
-        data: { ...data, submittedByUserId: userId },
+        data: { ...data, submittedByUserId: userId, rounds },
       })
-    : await prisma.loanQuote.create({ data: { ...data, loanRequestId, lenderCompanyId, submittedByUserId: userId } });
+    : await prisma.loanQuote.create({ data: { ...data, loanRequestId, lenderCompanyId, submittedByUserId: userId, rounds } });
 
   await logAuditEvent({ action: "LOAN_QUOTE_SUBMITTED", entityType: "LoanQuote", entityId: quote.id, actorUserId: userId, lenderCompanyId });
   await notifyBorrowerProfile(loanRequest.borrowerProfileId, {
     type: "LOAN_QUOTE_RECEIVED",
-    title: "New loan offer",
+    title: existing ? "New counteroffer" : "New loan offer",
     body: `A lender sent you an offer of $${quote.principalAmount.toFixed(2)} at ${quote.interestRate.toString()}%.`,
     relatedEntity: { type: "LoanQuote", id: quote.id },
   });
@@ -136,9 +155,43 @@ export async function listReceivedQuotes(userId: string, loanRequestId: string):
   await requireOwnLoanRequestForBorrower(userId, loanRequestId);
   return prisma.loanQuote.findMany({
     where: { loanRequestId },
-    include: { lenderCompany: { select: { id: true, companyName: true } } },
+    include: { lenderCompany: { select: { id: true, companyName: true } }, rounds: { orderBy: { createdAt: "asc" } } },
     orderBy: { createdAt: "asc" },
   });
+}
+
+// El Deudor responde a una cotización con las condiciones que aceptaría. No
+// cambia la oferta vigente (la que se convierte en Contract al seleccionar):
+// solo agrega una ronda y, la primera vez, abre la negociación.
+export async function negotiateQuote(userId: string, loanRequestId: string, quoteId: string, input: NegotiateLoanQuoteInput): Promise<LoanQuote> {
+  const loanRequest = await requireOwnLoanRequestForBorrower(userId, loanRequestId);
+  if (loanRequest.status !== "PUBLISHED") {
+    throw new AppError("This loan request is not open for negotiation", 409, "LOAN_REQUEST_NOT_PUBLISHED");
+  }
+  const quote = await prisma.loanQuote.findUnique({ where: { id: quoteId } });
+  if (!quote || quote.loanRequestId !== loanRequestId) {
+    throw new AppError("Quote not found", 404, "NOT_FOUND");
+  }
+  if (quote.status !== "SUBMITTED") {
+    throw new AppError("This quote is no longer available", 409, "QUOTE_NOT_SUBMITTED");
+  }
+
+  const updated = await prisma.loanQuote.update({
+    where: { id: quoteId, status: "SUBMITTED" },
+    data: {
+      negotiationStartedAt: quote.negotiationStartedAt ?? new Date(),
+      rounds: { create: { ...input, authorRole: "BORROWER" } },
+    },
+  });
+
+  await logAuditEvent({ action: "LOAN_QUOTE_NEGOTIATED", entityType: "LoanQuote", entityId: quoteId, actorUserId: userId, lenderCompanyId: quote.lenderCompanyId });
+  await notifyLenderCompany(quote.lenderCompanyId, {
+    type: "LOAN_QUOTE_NEGOTIATION",
+    title: "The borrower wants to negotiate",
+    body: `The borrower would accept $${input.principalAmount.toFixed(2)} at ${input.interestRate}% for ${input.amortizationTermMonths} months.`,
+    relatedEntity: { type: "LoanRequest", id: loanRequestId },
+  });
+  return updated;
 }
 
 // D-S2-21: pre-llena ContractTerms desde la cotización — structure/
@@ -172,7 +225,12 @@ function deriveContractTermsFromQuote(quote: LoanQuote, requestedClosingDate: Da
 // La verificación de status dentro del mismo updateMany decide la carrera
 // si dos selecciones llegaran casi simultáneas (no debería poder pasar —
 // solo el propio Deudor puede seleccionar — pero cubre un doble-click).
-export async function selectQuote(userId: string, loanRequestId: string, quoteId: string): Promise<{ contractId: string }> {
+export async function selectQuote(
+  userId: string,
+  loanRequestId: string,
+  quoteId: string,
+  seenRoundId?: string,
+): Promise<{ contractId: string }> {
   const loanRequest = await requireOwnLoanRequestForBorrower(userId, loanRequestId);
   if (loanRequest.status !== "PUBLISHED") {
     throw new AppError("This loan request is not open for selection", 409, "LOAN_REQUEST_NOT_PUBLISHED");
@@ -185,6 +243,16 @@ export async function selectQuote(userId: string, loanRequestId: string, quoteId
   if (quote.status !== "SUBMITTED") {
     throw new AppError("This quote is no longer available", 409, "QUOTE_NOT_SUBMITTED");
   }
+  if (seenRoundId) {
+    const current = await prisma.loanQuoteRound.findFirst({
+      where: { loanQuoteId: quoteId, authorRole: "LENDER" },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    if (current?.id !== seenRoundId) {
+      throw new AppError("The lender sent a new offer — review it before accepting", 409, "QUOTE_CHANGED");
+    }
+  }
   // Defensa en profundidad: submitQuote ya rechaza esto, pero es acá donde
   // realmente nace el Contract — este es el chequeo que cuenta.
   await assertNotSelfLending(quote.lenderCompanyId, [loanRequest.borrowerProfileId]);
@@ -192,7 +260,7 @@ export async function selectQuote(userId: string, loanRequestId: string, quoteId
   const terms = deriveContractTermsFromQuote(quote, loanRequest.requestedClosingDate);
 
   const { contractId, lenderBorrowerId, lenderBorrowerCreated } = await prisma.$transaction(async (tx) => {
-    const claimed = await tx.loanQuote.updateMany({ where: { id: quoteId, status: "SUBMITTED" }, data: { status: "SELECTED" } });
+    const claimed = await tx.loanQuote.updateMany({ where: { id: quoteId, status: "SUBMITTED", updatedAt: quote.updatedAt }, data: { status: "SELECTED" } });
     if (claimed.count === 0) {
       throw new AppError("This quote is no longer available", 409, "QUOTE_NOT_SUBMITTED");
     }

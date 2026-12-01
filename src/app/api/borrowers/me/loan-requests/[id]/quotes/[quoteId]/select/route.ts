@@ -8,8 +8,9 @@ type RouteContext = { params: Promise<{ id: string; quoteId: string }> };
 // una cotización, crea el Contract (PB-017, D-S2-21).
 export async function POST(request: Request, { params }: RouteContext) {
   const { id, quoteId } = await params;
+  const body: unknown = await request.json().catch(() => ({}));
   try {
-    const result = await selectQuote(request, id, quoteId);
+    const result = await selectQuote(request, id, quoteId, body);
     return apiSuccess(result, 201);
   } catch (error) {
     return handleRouteError(error, request);

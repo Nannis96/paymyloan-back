@@ -1632,7 +1632,7 @@ Paso a paso:
 2. **El Deudor la termina de editar y, opcionalmente, la dirige a Lenders puntuales** — [`PATCH .../loan-requests/:id`](#getpatch-apiborrowersmeloan-requestsid) mientras sigue en `DRAFT`, y [`POST`/`DELETE .../targets`](#post-apiborrowersmeloan-requestsidtargets--delete-targetslendercompanyid) para armar una lista de `LenderCompany` invitadas puntualmente. **Ojo**: `targets` es independiente de `visibility` — sirve tanto para invitar a alguien puntual a una solicitud `PUBLIC` (que igual es visible para todos los demás) como para una `PRIVATE` (que solo ven los targeteados; una `PRIVATE` sin ningún target no la ve ningún Lender).
 3. **El Deudor la publica** — [`POST .../loan-requests/:id/publish`](#post-apiborrowersmeloan-requestsidpublish--withdraw): `DRAFT → PUBLISHED`. Recién acá empieza a ser visible para Lenders.
 4. **Los Lenders la descubren** — [`GET /api/marketplace/loan-requests`](#get-apimarketplaceloan-requests--get-apimarketplaceloan-requestsid) (listado) o `/:id` (detalle). Una `PUBLIC` aparece para **cualquier** Lender, pero con la dirección exacta y el dueño ocultos, salvo que ese Lender puntual esté en `targets` (ahí la ve completa). Una `PRIVATE` solo aparece — completa — para los Lenders que están en `targets`; para el resto, ni siquiera existe (`404`).
-5. **Cada Lender interesado cotiza** — [`POST /api/marketplace/loan-requests/:id/quotes`](#post-apimarketplaceloan-requestsidquotes--delete-quotes): crea su propia `LoanQuote` (`SUBMITTED`) con tasa/plazo/estructura propuestos. Puede reemplazarla mientras siga `SUBMITTED` (volver a mandar el `POST`), o retirarla con `DELETE`.
+5. **Cada Lender interesado cotiza** — [`POST /api/marketplace/loan-requests/:id/quotes`](#post-apimarketplaceloan-requestsidquotes--delete-quotes): crea su propia `LoanQuote` (`SUBMITTED`) con tasa/plazo/estructura propuestos. Mientras siga `SUBMITTED` puede enviar una contraoferta (otro `POST`, queda en el historial) o retirarla con `DELETE`.
 6. **El Deudor compara todas las ofertas** — [`GET .../loan-requests/:id/quotes`](#get-apiborrowersmeloan-requestsidquotes).
 7. **El Deudor elige una** — [`POST .../quotes/:quoteId/select`](#post-apiborrowersmeloan-requestsidquotesquoteidselect). Esto dispara, en una sola transacción:
    - el resto de cotizaciones `SUBMITTED` de ese `LoanRequest` quedan `DECLINED`;
@@ -1744,7 +1744,7 @@ Para `LENDER`: `PUBLIC` visibles a todos + `PRIVATE` donde su `LenderCompany` es
 
 **¿Para qué sirve?** Es la "oferta" del Lender: proponer sus propias condiciones (tasa, plazo, estructura) para una solicitud que le interesa financiar (paso 5). `DELETE` retira esa oferta si se arrepiente antes de que el Deudor la elija.
 
-`PB-026`. Crea o reemplaza (mientras `status=SUBMITTED`) la `LoanQuote` propia — una fila por `(loanRequestId, lenderCompanyId)`. `DELETE` la retira (`status → WITHDRAWN`).
+`PB-026`. Crea la `LoanQuote` propia — una fila por `(loanRequestId, lenderCompanyId)`. Mientras siga `SUBMITTED`, otro `POST` es una contraoferta (no requiere que el Deudor haya negociado): actualiza la oferta vigente y las anteriores quedan en `rounds`. `DELETE` la retira (`status → WITHDRAWN`).
 
 - **Auth**: Autenticado, rol `LENDER` + 2FA activo (escritura).
 - **Request body (`POST`)**: `{ "lenderCompanyId"?: string, "structure": "INTEREST_ONLY"|"AMORTIZED"|"BALLOON", "principalAmount": number, "interestRate": number, "amortizationTermMonths": number, "estimatedClosingCostsAmount"?: number, "message"?: string, "expiresAt"?: string }`. `lenderCompanyId` obligatorio solo si el Lender tiene más de una `LenderCompany` (mismo patrón que `BE-045`).
@@ -1774,6 +1774,17 @@ Todas las cotizaciones recibidas (cualquier `status`), para comparar.
 - **Auth**: Autenticado, rol `BORROWER`.
 - **Errores**: `401`/`403` · `404 NOT_FOUND`.
 
+### `POST /api/borrowers/me/loan-requests/:id/quotes/:quoteId/negotiate`
+
+**¿Para qué sirve?** El Deudor responde a una oferta con las condiciones que estaría dispuesto a aceptar. Abre la negociación: desde ahí ese Lender ve la dirección completa (la identidad del Deudor sigue oculta). El Lender contesta con `POST /api/marketplace/loan-requests/:id/quotes` (mismos términos para aceptarlas, u otros). La oferta vigente solo la cambia el Lender, y el contrato nace únicamente con `.../select`.
+
+- **Auth**: Autenticado, rol `BORROWER`.
+- **Request body**: `{ "principalAmount": number, "interestRate": number, "amortizationTermMonths": number, "message"?: string }`.
+- **Response `201`**: `LoanQuote` (con `negotiationStartedAt`).
+- **Errores**: `400 VALIDATION_ERROR` · `401`/`403` · `404 NOT_FOUND` · `409 LOAN_REQUEST_NOT_PUBLISHED` · `409 QUOTE_NOT_SUBMITTED`.
+
+**Historial**: las cotizaciones de `GET .../borrowers/me/loan-requests/:id/quotes` y de `GET /api/marketplace/loan-requests[/:id]` traen `rounds[]` (`authorRole`, `principalAmount`, `interestRate`, `amortizationTermMonths`, `message`, `createdAt`). Si una oferta se cierra, ese Lender recibe `409 LOAN_QUOTE_CLOSED` al intentar ofertar otra vez, con cualquiera de sus empresas, y la dirección vuelve a ocultarse.
+
 ### `POST /api/borrowers/me/loan-requests/:id/quotes/:quoteId/select`
 
 **¿Para qué sirve?** Es el paso decisivo del flujo (paso 7): el Deudor acepta la oferta de un Lender puntual y eso **crea el contrato automáticamente** — de acá en adelante el negocio sigue como un contrato normal, en el módulo de Contratos.
@@ -1784,7 +1795,7 @@ Todas las cotizaciones recibidas (cualquier `status`), para comparar.
 
 - **Auth**: Autenticado, rol `BORROWER`.
 - **Response `201`**: `{ "success": true, "data": { "contractId": "..." } }`.
-- **Errores**: `401`/`403` · `404 NOT_FOUND` · `409 LOAN_REQUEST_NOT_PUBLISHED` · `409 QUOTE_NOT_SUBMITTED` (ya `SELECTED`/`DECLINED`/`WITHDRAWN`/`EXPIRED`, o perdió la carrera contra otra selección) · `409 SELF_LENDING_NOT_ALLOWED` (`D-P7-2`).
+- **Errores**: `401`/`403` · `404 NOT_FOUND` · `409 LOAN_REQUEST_NOT_PUBLISHED` · `409 QUOTE_CHANGED` (body opcional `{ "offerRoundId" }`: la última ronda `LENDER` que el Deudor tenía en pantalla ya no es la vigente) · `409 QUOTE_NOT_SUBMITTED` (ya `SELECTED`/`DECLINED`/`WITHDRAWN`/`EXPIRED`, o perdió la carrera contra otra selección) · `409 SELF_LENDING_NOT_ALLOWED` (`D-P7-2`).
 
 ---
 
@@ -1873,6 +1884,7 @@ Todas las cotizaciones recibidas (cualquier `status`), para comparar.
 |---|---|---|---|
 | `LOAN_QUOTE_REQUESTED` | Lender (dueño de la empresa) | El Borrower publica la solicitud (o agrega al lender como target ya publicada) — solo los targets, no todo el marketplace | `LoanRequest` |
 | `LOAN_QUOTE_RECEIVED` | Borrower | Un Lender envía/actualiza su oferta | `LoanQuote` |
+| `LOAN_QUOTE_NEGOTIATION` | Lender | El Borrower responde con las condiciones que aceptaría | `LoanRequest` |
 | `LOAN_QUOTE_SELECTED` | Lender | El Borrower selecciona su oferta (contrato en `DRAFT`) | `Contract` |
 | `CONTRACT_TERMS_SUBMITTED` | Borrower (cada co-deudor activo) | El Lender envía los términos | `Contract` |
 | `CONTRACT_TERMS_ACCEPTED` | Lender | Un Borrower acepta y el contrato **aún no se activa** (el body indica cuántos faltan). Si esa aceptación completa el quórum, el Lender recibe solo `CONTRACT_ACTIVATED` | `Contract` |
