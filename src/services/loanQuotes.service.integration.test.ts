@@ -79,6 +79,20 @@ describe("loanQuotes.service (Fase 13)", () => {
     expect(stale.code).toBe("QUOTE_CHANGED");
   });
 
+  it("la lista del Deudor trae cuántas ofertas tiene cada solicitud", async () => {
+    const { user: borrowerUser } = await createTestBorrower();
+    const loanRequest = await publishedLoanRequest(borrowerUser.id);
+    const count = async () => {
+      const { items } = await loanRequestsService.listOwnLoanRequests(borrowerUser.id, { page: 1, pageSize: 20 });
+      return (items.find((item) => item.id === loanRequest.id) as unknown as { _count: { quotes: number } })._count.quotes;
+    };
+
+    expect(await count()).toBe(0);
+    const lender = await createTestLenderCompany();
+    await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload());
+    expect(await count()).toBe(1);
+  });
+
   it("el chat oculta nombre y correo del Deudor hasta que el contrato sale de DRAFT", async () => {
     const { user: borrowerUser } = await createTestBorrower();
     const loanRequest = await publishedLoanRequest(borrowerUser.id);

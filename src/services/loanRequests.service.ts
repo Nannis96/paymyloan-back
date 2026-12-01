@@ -93,7 +93,8 @@ export async function listOwnLoanRequests(userId: string, query: ListLoanRequest
     prisma.loanRequest.count({ where }),
     prisma.loanRequest.findMany({
       where,
-      include: loanRequestInclude,
+      // _count: el front lo usa para pasar la solicitud de "Publicado" a "Ofertas".
+      include: { ...loanRequestInclude, _count: { select: { quotes: true } } },
       orderBy: { createdAt: "desc" },
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
