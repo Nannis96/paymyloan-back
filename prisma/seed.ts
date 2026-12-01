@@ -32,7 +32,7 @@ async function main() {
   };
   console.log("Seed completo:", counts);
   console.log(`Todos los usuarios @paymyloan.dev usan la contraseña ${DEV_PASSWORD}`);
-  console.log("admin | lender1..4 | borrower1..8 | bookkeeper1..2 | insurance1..3");
+  console.log("admin | lender1..4 | borrower1..8 | dual1 | bookkeeper1..2 | insurance1..3");
   console.log(`2FA (TOTP ${DEV_TOTP_SECRET}): admin2fa, lender2fa, borrower2fa — lender4/borrower8/insurance3 están inactivos`);
 }
 

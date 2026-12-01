@@ -67,11 +67,22 @@ export async function seedIdentity(): Promise<Ctx> {
   await borrower("borrower8", "Borrower Eight (inactive)", { isActive: false });
   await borrower("borrower2fa", "Borrower 2FA", { isTwoFactorEnabled: true, twoFactorSecret: DEV_TOTP_SECRET });
 
+  // --- Dual role (Lender + Borrower activos para probar Role Switcher) --------
+  const dualUser = await user("Dual User One", "dual1", "LENDER", { phone: "5125550501" });
+  const dualLenderProfile = await prisma.lenderProfile.create({ data: { userId: dualUser.id, createdByAdminId: null } });
+  const dualBorrowerProfile = await prisma.borrowerProfile.create({
+    data: { userId: dualUser.id, addressLine1: "500 Barton Springs Rd", city: "Austin", state: "TX", postalCode: "78704" },
+  });
+  ctx.lenders["dual1"] = { user: dualUser, profile: dualLenderProfile };
+  ctx.borrowers["dual1"] = { user: dualUser, profile: dualBorrowerProfile };
+  await company("I", "dual1", "Brazos Dual Capital LLC", "84-4455667");
+
   // --- LenderBorrower: ACTIVE (los contratos/solicitudes crean los que falten) ---
   const links: [string, string, string?][] = [
     ["A", "borrower1", "Cliente desde 2024."], ["A", "borrower3", "Deudor recurrente, buen historial con Lone Star."], ["A", "borrower5"],
     ["B", "borrower6"], ["B", "borrower1"], ["C", "borrower2"], ["C", "borrower3"], ["C", "borrower4"],
     ["D", "borrower4"], ["D", "borrower5"], ["D", "borrower6"], ["B", "borrower8"],
+    ["A", "dual1", "Usuario dual: también opera como prestamista."],
   ];
   for (const [co, b, notes] of links) await ensureLink(ctx, co, b, notes);
   // REMOVED ×3
