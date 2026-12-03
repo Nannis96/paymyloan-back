@@ -5,11 +5,11 @@ import { requireContractAccess } from "@/middlewares/requireContractAccess";
 import { prisma } from "@/db/prisma";
 import { AppError } from "@/errors/AppError";
 import { logAuditEvent } from "@/lib/audit";
-import { isFirstPaymentOnDueDay } from "@/lib/dueDate";
+import { dueDateAt, isFirstPaymentOnDueDay } from "@/lib/dueDate";
 import { sendEmail } from "@/lib/email";
 import { notify, notifyLenderCompany } from "@/lib/notify";
 import type { RequestMeta } from "@/lib/requestMeta";
-import { calculateAccruedInterest, generateAmortizationSchedule, generateLegacyAmortizationSchedule, regenerateScheduleAfterTermsChange } from "@/services/amortization.service";
+import { calculateAccruedInterest, calculateAmortizedPayment, calculateInterestOnlyPayment, generateAmortizationSchedule, generateLegacyAmortizationSchedule, regenerateScheduleAfterTermsChange } from "@/services/amortization.service";
 import { assertNotSelfLending, assertPropertyNotSelfEncumbered } from "@/services/selfDealing.service";
 import { assertLenderCompanyVerified } from "@/services/verifications.service";
 import type {
@@ -27,7 +27,9 @@ import { buildPaginatedResult, type PaginatedResult } from "@/validations/pagina
 const contractInclude = {
   property: true,
   currentTerms: { include: { feeItems: true } },
-  borrowers: { where: { removedAt: null } },
+  // Solo nombres (Partes Involucradas): nunca el EIN ni otros datos de la empresa o del deudor.
+  lenderCompany: { select: { companyName: true } },
+  borrowers: { where: { removedAt: null }, include: { borrowerProfile: { select: { user: { select: { name: true } } } } } },
   // De qué LoanRequest nació (null si originationSource=DIRECT). Sus
   // documentos/fotos: GET /api/loan-requests/:id/documents.
   loanRequest: {
@@ -36,6 +38,18 @@ const contractInclude = {
 } satisfies Prisma.ContractInclude;
 
 export type ContractDetail = Prisma.ContractGetPayload<{ include: typeof contractInclude }>;
+
+// Hasta la activación no hay calendario: se devuelve el pago mensual estimado
+// con las mismas fórmulas (BALLOON = cuota amortizada). No se persiste.
+function withEstimatedPayment(contract: ContractDetail): ContractDetail {
+  const terms = contract.currentTerms;
+  if (!terms || terms.calculatedMonthlyPayment) return contract;
+  const calculatedMonthlyPayment =
+    terms.structure === "INTEREST_ONLY"
+      ? calculateInterestOnlyPayment(terms.principalAmount, terms.interestRate)
+      : calculateAmortizedPayment(terms.principalAmount, terms.interestRate, terms.amortizationTermMonths);
+  return { ...contract, currentTerms: { ...terms, calculatedMonthlyPayment } };
+}
 
 // D-P6-1 (mismo patrón que BE-045/D-P4-1 y PB-017/D-S2-20): resuelve "¿es
 // mío?" contra TODAS las LenderCompany del Lender — sin `withTenantScope`
@@ -343,13 +357,13 @@ export async function listContracts(session: Session, query: ListContractsQuery)
     }),
   ]);
 
-  return buildPaginatedResult(contracts, total, query);
+  return buildPaginatedResult(contracts.map(withEstimatedPayment), total, query);
 }
 
 // BE-053.
 export async function getContract(session: Session, contractId: string): Promise<ContractDetail> {
   await requireContractAccess(session, contractId);
-  return prisma.contract.findUniqueOrThrow({ where: { id: contractId }, include: contractInclude });
+  return withEstimatedPayment(await prisma.contract.findUniqueOrThrow({ where: { id: contractId }, include: contractInclude }));
 }
 
 // BE-054. `terms` solo aplica si la vigente está DRAFT; property/
@@ -369,7 +383,8 @@ export async function updateContract(
   const contract = await requireContractAccess(session, contractId);
 
   let currentTermsId: string | undefined;
-  if (input.terms) {
+  let termsData = input.terms;
+  if (input.terms || input.loanStartDate) {
     if (!contract.currentTermsId) {
       throw new AppError("Contract has no current terms", 409, "NO_CURRENT_TERMS");
     }
@@ -379,10 +394,28 @@ export async function updateContract(
     }
     currentTermsId = currentTerms.id;
     // El PATCH es parcial: el par firstPaymentDate/paymentDueDay se valida ya mezclado con lo guardado.
-    const firstPaymentDate = input.terms.firstPaymentDate ?? currentTerms.firstPaymentDate;
-    const paymentDueDay = input.terms.paymentDueDay ?? currentTerms.paymentDueDay;
-    if ((input.terms.firstPaymentDate || input.terms.paymentDueDay) && !isFirstPaymentOnDueDay(firstPaymentDate, paymentDueDay)) {
+    const firstPaymentDate = input.terms?.firstPaymentDate ?? currentTerms.firstPaymentDate;
+    const paymentDueDay = input.terms?.paymentDueDay ?? currentTerms.paymentDueDay;
+    if ((input.terms?.firstPaymentDate || input.terms?.paymentDueDay) && !isFirstPaymentOnDueDay(firstPaymentDate, paymentDueDay)) {
       throw new AppError("firstPaymentDate must fall on paymentDueDay (or the last day of its month)", 400, "VALIDATION_ERROR");
+    }
+    const loanStartDate = input.loanStartDate ?? contract.loanStartDate;
+    if (loanStartDate && loanStartDate > firstPaymentDate) {
+      throw new AppError("loanStartDate must not be after firstPaymentDate", 400, "VALIDATION_ERROR");
+    }
+    // MARKETPLACE: monto, tasa, plazo y estructura se pactaron en la oferta; el
+    // vencimiento se recalcula aquí para conservar el número de pagos.
+    if (contract.originationSource === "MARKETPLACE" && input.terms) {
+      const { principalAmount, interestRate, amortizationTermMonths, structure } = input.terms;
+      if (
+        (principalAmount !== undefined && !currentTerms.principalAmount.equals(principalAmount)) ||
+        (interestRate !== undefined && !currentTerms.interestRate.equals(interestRate)) ||
+        (amortizationTermMonths !== undefined && amortizationTermMonths !== currentTerms.amortizationTermMonths) ||
+        (structure !== undefined && structure !== currentTerms.structure)
+      ) {
+        throw new AppError("Amount, rate, term and structure were agreed in the offer and cannot be edited", 409, "AGREED_TERMS_LOCKED");
+      }
+      termsData = { ...input.terms, maturityDate: dueDateAt(firstPaymentDate, paymentDueDay, currentTerms.amortizationTermMonths - 1) };
     }
   }
 
@@ -395,8 +428,11 @@ export async function updateContract(
 
   const created = await withStoredDocuments(documents, () =>
     prisma.$transaction(async (tx) => {
-      if (input.terms && currentTermsId) {
-        await tx.contractTerms.update({ where: { id: currentTermsId }, data: input.terms });
+      if (termsData && currentTermsId) {
+        await tx.contractTerms.update({ where: { id: currentTermsId }, data: termsData });
+      }
+      if (input.loanStartDate) {
+        await tx.contract.update({ where: { id: contractId }, data: { loanStartDate: input.loanStartDate } });
       }
       if (input.property) {
         await tx.property.update({ where: { id: contract.propertyId }, data: input.property });
@@ -657,7 +693,7 @@ export async function acceptContractTerms(userId: string, contractId: string, te
     if (!contract.activatedAt) {
       await generateAmortizationSchedule(tx, termsId);
       const activatedAt = new Date();
-      await tx.contract.update({ where: { id: contractId }, data: { status: "ACTIVE", activatedAt, loanStartDate: activatedAt } });
+      await tx.contract.update({ where: { id: contractId }, data: { status: "ACTIVE", activatedAt, loanStartDate: contract.loanStartDate ?? activatedAt } });
       await logAuditEvent({ action: "CONTRACT_ACTIVATED", entityType: "Contract", entityId: contractId, actorUserId: userId, lenderCompanyId: contract.lenderCompanyId, contractId });
     } else if (terms.supersedesId) {
       await regenerateScheduleAfterTermsChange(tx, { previousContractTermsId: terms.supersedesId, newContractTermsId: termsId });
@@ -814,7 +850,8 @@ export async function getBalance(session: Session, contractId: string): Promise<
     contract.currentPrincipalBalance ?? governingTerms.principalAmount,
     governingTerms.interestRate,
     governingTerms.dayCountConvention,
-    contract.activatedAt,
+    // Interés desde el desembolso. LEGACY_IMPORT: su historia previa ya está cobrada.
+    (contract.originationSource !== "LEGACY_IMPORT" && contract.loanStartDate) || contract.activatedAt,
     asOf,
   );
 

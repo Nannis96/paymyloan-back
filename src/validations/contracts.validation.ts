@@ -123,9 +123,11 @@ export const updateContractFieldsSchema = z.object({
   property: propertyUpdateSchema.optional(),
   terms: contractTermsFields.partial().optional(),
   insuranceCompanyId: uuid.nullable().optional(),
+  // Fecha de desembolso. Solo con los términos en DRAFT (validado en el service).
+  loanStartDate: z.coerce.date().optional(),
 });
 export const updateContractSchema = updateContractFieldsSchema
-  .refine((data) => data.property !== undefined || data.terms !== undefined || data.insuranceCompanyId !== undefined, {
+  .refine((data) => data.property !== undefined || data.terms !== undefined || data.insuranceCompanyId !== undefined || data.loanStartDate !== undefined, {
     message: "Must include at least one field to update",
   });
 export type UpdateContractInput = z.infer<typeof updateContractSchema>;

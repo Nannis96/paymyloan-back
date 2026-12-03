@@ -202,6 +202,58 @@ describe("loanQuotes.service (Fase 13)", () => {
     expect(withOwnCompany.lenderCompanyId).toBe(secondCompany.id);
   });
 
+  it("el Lender define desembolso y primer pago; lo pactado queda fijo y la activación respeta esas fechas", async () => {
+    const { user: borrowerUser } = await createTestBorrower();
+    const loanRequest = await publishedLoanRequest(borrowerUser.id);
+    const lender = await createTestLenderCompany();
+    const session = { userId: lender.lenderUser.id, role: "LENDER" as const, roles: ["LENDER" as const] };
+    const quote = await loanQuotesService.submitQuote(lender.lenderUser.id, loanRequest.id, quotePayload());
+    const { contractId } = await loanQuotesService.selectQuote(borrowerUser.id, loanRequest.id, quote.id);
+
+    const locked = await contractsService.updateContract(session, contractId, { terms: { principalAmount: 999_999 } }).catch((e) => e);
+    expect((locked as AppError).code).toBe("AGREED_TERMS_LOCKED");
+
+    const loanStartDate = new Date("2026-06-10T00:00:00.000Z");
+    const firstPaymentDate = new Date("2026-07-15T00:00:00.000Z");
+    const late = await contractsService.updateContract(session, contractId, { loanStartDate: new Date("2027-01-01") }).catch((e) => e);
+    expect((late as AppError).code).toBe("VALIDATION_ERROR");
+
+    const updated = await contractsService.updateContract(session, contractId, { loanStartDate, terms: { firstPaymentDate, paymentDueDay: 15 } });
+    expect(updated.currentTerms?.maturityDate.toISOString()).toBe("2027-06-15T00:00:00.000Z"); // 12 pagos
+    expect(updated.lenderCompany.companyName).toBe(lender.lenderCompany.companyName);
+
+    const rejectedId = updated.currentTermsId as string;
+    // El estimado antes de activar debe coincidir con el del calendario.
+    const estimated = (await contractsService.getContract(session, contractId)).currentTerms?.calculatedMonthlyPayment?.toFixed(2);
+    expect(estimated).toBeDefined();
+    const meta = { ipAddress: "127.0.0.1", userAgent: "test" };
+    await contractsService.submitContractTerms(lender.lenderUser.id, contractId, rejectedId);
+    await contractsService.rejectContractTerms(borrowerUser.id, contractId, rejectedId, {}, meta);
+
+    // Reenvío: versión nueva con las mismas condiciones; conserva el desembolso.
+    const terms = updated.currentTerms!;
+    const resent = await contractsService.proposeContractTerms(lender.lenderUser.id, contractId, {
+      structure: terms.structure,
+      principalAmount: terms.principalAmount.toNumber(),
+      interestRate: terms.interestRate.toNumber(),
+      dayCountConvention: terms.dayCountConvention,
+      amortizationTermMonths: terms.amortizationTermMonths,
+      firstPaymentDate: terms.firstPaymentDate,
+      paymentDueDay: terms.paymentDueDay,
+      maturityDate: terms.maturityDate,
+      lateFeeType: terms.lateFeeType,
+      lateFeeAmount: terms.lateFeeAmount.toNumber(),
+      gracePeriodDays: terms.gracePeriodDays,
+    });
+    const termsId = resent.currentTermsId as string;
+    await contractsService.submitContractTerms(lender.lenderUser.id, contractId, termsId);
+    const active = await contractsService.acceptContractTerms(borrowerUser.id, contractId, termsId, meta);
+    expect(active.status).toBe("ACTIVE");
+    expect(active.loanStartDate).toEqual(loanStartDate);
+    expect(active.nextPaymentDueDate).toEqual(firstPaymentDate);
+    expect(active.currentTerms?.calculatedMonthlyPayment?.toFixed(2)).toBe(estimated);
+  });
+
   it("PB-017: el Deudor selecciona una cotización -> crea Contract MARKETPLACE con MARKETPLACE_CONNECTION, declina el resto, backfillea Property.lenderCompanyId", async () => {
     const { user: borrowerUser } = await createTestBorrower();
     const loanRequest = await publishedLoanRequest(borrowerUser.id);
