@@ -29,9 +29,9 @@ function parent(kind: "contract" | "loanRequest", id: string): DocumentParent {
   return kind === "contract" ? { contractId: requireUuid(id) } : { loanRequestId: requireUuid(id) };
 }
 
-export async function uploadDocuments(request: Request, kind: "contract" | "loanRequest", id: string, files: File[]) {
+export async function uploadDocuments(request: Request, kind: "contract" | "loanRequest", id: string, files: File[], category?: string) {
   const session = await requireWriteSession(request);
-  return documentsService.uploadDocuments(session, parent(kind, id), files);
+  return documentsService.uploadDocuments(session, parent(kind, id), files, category);
 }
 
 export async function listDocuments(request: Request, kind: "contract" | "loanRequest", id: string) {
@@ -47,4 +47,17 @@ export async function getDocumentContent(request: Request, id: string) {
 export async function deleteDocument(request: Request, id: string) {
   const session = await requireWriteSession(request);
   await documentsService.deleteDocument(session, requireUuid(id));
+}
+
+export async function replaceDocument(request: Request, id: string, files: File[]) {
+  const session = await requireWriteSession(request);
+  return documentsService.replaceDocument(session, requireUuid(id), files);
+}
+
+export async function confirmDocumentSigned(request: Request, id: string, body: unknown) {
+  const session = await withAuth(request);
+  await withRole(session, ["LENDER"]);
+  const parsed = z.object({ updatedAt: z.coerce.date() }).safeParse(body);
+  if (!parsed.success) throw new AppError("updatedAt is required", 400, "VALIDATION_ERROR");
+  return documentsService.confirmDocumentSigned(session, requireUuid(id), parsed.data.updatedAt);
 }

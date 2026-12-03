@@ -18,7 +18,8 @@ import { POST as CREATE_LOAN_REQUEST } from "@/app/api/borrowers/me/loan-request
 import { GET as CONTRACT_GET, PATCH as UPDATE_CONTRACT } from "@/app/api/contracts/[id]/route";
 import { POST as CREATE_CONTRACT } from "@/app/api/contracts/route";
 import { GET as CONTRACT_DOCS, POST as CONTRACT_UPLOAD } from "@/app/api/contracts/[id]/documents/route";
-import { GET as CONTENT } from "@/app/api/documents/[id]/content/route";
+import { POST as CONFIRM } from "@/app/api/documents/[id]/confirm-signature/route";
+import { GET as CONTENT, PUT as REPLACE } from "@/app/api/documents/[id]/content/route";
 import { DELETE as DELETE_DOC } from "@/app/api/documents/[id]/route";
 import { GET as LR_DOCS, POST as LR_UPLOAD } from "@/app/api/loan-requests/[id]/documents/route";
 import { prisma } from "@/db/prisma";
@@ -117,6 +118,61 @@ describe("documentos cifrados (PB-002)", () => {
     expect(bucket.size).toBe(1);
     expect(await prisma.document.count()).toBe(1);
     expect(await prisma.auditLog.count({ where: { action: "DOCUMENT_DELETED", entityId: docs[0].id } })).toBe(1);
+  });
+
+  it("firma: se reemplaza con la versión firmada, solo el Lender confirma y queda bloqueado", async () => {
+    const l = await lender();
+    const b = await borrower();
+    const property = await createTestProperty(l.company.id, l.user.id);
+    const contract = await prisma.contract.create({
+      data: {
+        lenderCompanyId: l.company.id,
+        propertyId: property.id,
+        createdByUserId: l.user.id,
+        contractNumber: `PML-DOC-SIGN-${Date.now()}`,
+        borrowers: { create: [{ borrowerProfileId: b.profile.id, addedByUserId: l.user.id, isPrimary: true }] },
+      },
+    });
+    const url = `http://localhost/api/contracts/${contract.id}/documents`;
+    const form = new FormData();
+    form.append("files", new File([new Uint8Array(PDF)], "note.pdf"));
+    form.append("category", "PROMISSORY_NOTE");
+    const created = await CONTRACT_UPLOAD(new Request(url, { method: "POST", headers: { authorization: l.auth }, body: form }), ctx(contract.id));
+    const doc = (await created.json()).data[0];
+    expect(doc).toMatchObject({ requiresSignature: true, signedAt: null });
+
+    // La casilla admite un solo archivo; las demás se suben aparte.
+    const slot = (category: string) => {
+      const data = new FormData();
+      data.append("files", new File([new Uint8Array(PDF)], "x.pdf"));
+      data.append("category", category);
+      return CONTRACT_UPLOAD(new Request(url, { method: "POST", headers: { authorization: b.auth }, body: data }), ctx(contract.id));
+    };
+    expect((await slot("PROMISSORY_NOTE")).status).toBe(409);
+    expect((await slot("OTHER")).status).toBe(400);
+    expect((await (await slot("PROPERTY_INSURANCE")).json()).data[0].requiresSignature).toBe(false);
+
+    const replace = (auth: string) => {
+      const request = upload("http://x/c", auth, [[PNG, "note-signed.png"]]);
+      return REPLACE(new Request(request, { method: "PUT" }), ctx(doc.id));
+    };
+    const confirm = (auth: string, updatedAt: string) =>
+      CONFIRM(new Request("http://x", { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ updatedAt }) }), ctx(doc.id));
+
+    const replaced = (await (await replace(b.auth)).json()).data;
+    expect(replaced.originalFileName).toBe("note-signed.png");
+    expect(bucket.has(`documents/${doc.id}`)).toBe(false);
+
+    expect((await confirm(b.auth, replaced.updatedAt)).status).toBe(403);
+    // La versión vieja ya no se puede confirmar.
+    expect((await confirm(l.auth, doc.updatedAt)).status).toBe(409);
+    expect((await confirm(l.auth, replaced.updatedAt)).status).toBe(200);
+
+    expect((await replace(b.auth)).status).toBe(409);
+    expect((await replace(l.auth)).status).toBe(409);
+    expect((await DELETE_DOC(new Request("http://x", { method: "DELETE", headers: { authorization: l.auth } }), ctx(doc.id))).status).toBe(409);
+    const content = await CONTENT(get("http://x/c", b.auth), ctx(doc.id));
+    expect(Buffer.from(await content.arrayBuffer())).toEqual(PNG);
   });
 
   it("rechaza tipos no permitidos (por contenido, no por nombre) y lotes vacíos sin subir nada", async () => {

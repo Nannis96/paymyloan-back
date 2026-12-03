@@ -1405,8 +1405,17 @@ model Document {
   uploadedByUserId String @db.Uuid
   uploadedByUser   User   @relation("DocumentUploadedBy", fields: [uploadedByUserId], references: [id])
 
-  createdAt DateTime @default(now())
+  // Firma fuera de la plataforma: el Lender confirma y el archivo queda bloqueado.
+  // Casilla fija de la bóveda del contrato (nulo = documento libre).
+  category          String?
+  requiresSignature Boolean   @default(false)
+  signedAt          DateTime?
+  signedByUserId    String?   @db.Uuid
 
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([contractId, category])
   @@index([contractId, createdAt])
   @@index([loanRequestId, createdAt])
   @@map("documents")

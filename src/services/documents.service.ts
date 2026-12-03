@@ -11,10 +11,14 @@ import type { Session } from "@/middlewares/withAuth";
 
 // PB-002. Documentos e imágenes cifrados (documentCrypto.ts) en S3, colgados
 // de un Contract o de un LoanRequest. Suben LENDER y BORROWER con acceso al
-// padre; leen además el ADMIN; borra solo quien subió.
+// padre; leen además el ADMIN; borra solo quien subió. En contratos el Lender
+// confirma la firma (signedAt) y desde ahí no se reemplaza ni se borra.
 
 export const MAX_FILES_PER_UPLOAD = 10;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+// Casillas de la bóveda del contrato y si cada una requiere firma.
+export const CONTRACT_SLOTS: Record<string, boolean> = { COMMITMENT_LETTER: true, PROMISSORY_NOTE: true, PROPERTY_INSURANCE: false };
 
 export type DocumentParent = { contractId: string } | { loanRequestId: string };
 
@@ -27,6 +31,10 @@ const metadataSelect = {
   sizeBytes: true,
   uploadedByUserId: true,
   createdAt: true,
+  updatedAt: true,
+  category: true,
+  requiresSignature: true,
+  signedAt: true,
 } as const;
 
 // Tipo real por los primeros bytes — nunca el Content-Type que manda el
@@ -165,6 +173,7 @@ export async function createDocumentRows(
   prepared: PreparedDocument[],
   parent: DocumentParent,
   uploadedByUserId: string,
+  category?: string,
 ): Promise<DocumentMeta[]> {
   if (prepared.length === 0) return [];
   return tx.document.createManyAndReturn({
@@ -175,6 +184,8 @@ export async function createDocumentRows(
       iv: new Uint8Array(encrypted.iv),
       authTag: new Uint8Array(encrypted.authTag),
       uploadedByUserId,
+      category,
+      requiresSignature: category ? CONTRACT_SLOTS[category] : false,
     })),
     select: metadataSelect,
   });
@@ -195,14 +206,23 @@ export async function auditDocumentsUploaded(actorUserId: string, documents: Doc
   );
 }
 
-export async function uploadDocuments(session: Session, parent: DocumentParent, files: File[]) {
+export async function uploadDocuments(session: Session, parent: DocumentParent, files: File[], category?: string) {
   await requireParentAccess(session, toParentColumns(parent), true);
   if (files.length === 0) throw new AppError("At least one file is required in field 'files'", 400, "VALIDATION_ERROR");
 
+  if (category !== undefined) {
+    if (!(category in CONTRACT_SLOTS) || !("contractId" in parent)) throw new AppError("Unknown document category", 400, "VALIDATION_ERROR");
+    if (files.length !== 1) throw new AppError("Exactly one file is required per document", 400, "VALIDATION_ERROR");
+  }
+
   const prepared = await prepareDocuments(files);
   const created = await withStoredDocuments(prepared, () =>
-    prisma.$transaction((tx) => createDocumentRows(tx, prepared, parent, session.userId)),
-  );
+    prisma.$transaction((tx) => createDocumentRows(tx, prepared, parent, session.userId, category)),
+  ).catch((error) => {
+    // Índice único: la casilla ya tiene archivo (se cambia con PUT /content).
+    if (error?.code === "P2002") throw new AppError("This document already has a file, replace it instead", 409, "DOCUMENT_EXISTS");
+    throw error;
+  });
   await auditDocumentsUploaded(session.userId, created);
   return created;
 }
@@ -247,14 +267,90 @@ export async function getDocumentContent(session: Session, documentId: string) {
   return { body, mimeType: document.mimeType, fileName: document.originalFileName };
 }
 
+const locked = () => new AppError("This document is already signed and can no longer be changed", 409, "DOCUMENT_LOCKED");
+const changed = () => new AppError("The document changed, reload and try again", 409, "DOCUMENT_CHANGED");
+
+// Sustituye el archivo conservando la fila (y quién la creó). Si requiere
+// firma lo puede subir cualquiera de las partes (versión firmada); si no, solo
+// quien lo subió.
+export async function replaceDocument(session: Session, documentId: string, files: File[]): Promise<DocumentMeta> {
+  const document = await requireDocument(session, documentId);
+  await requireParentAccess(session, document, true);
+  if (document.signedAt) throw locked();
+  if (!document.requiresSignature && document.uploadedByUserId !== session.userId) {
+    throw new AppError("Only the user who uploaded this document can replace it", 403, "FORBIDDEN");
+  }
+  if (files.length !== 1) throw new AppError("Exactly one file is required in field 'files'", 400, "VALIDATION_ERROR");
+
+  const prepared = await prepareDocuments(files);
+  const [{ s3Key, originalFileName, mimeType, sizeBytes, encrypted }] = prepared;
+  const updated = await withStoredDocuments(prepared, () =>
+    prisma.$transaction(async (tx) => {
+      // updatedAt + signedAt en el where: si alguien confirmó o reemplazó mientras subía, no se pisa.
+      const { count } = await tx.document.updateMany({
+        where: { id: documentId, signedAt: null, updatedAt: document.updatedAt },
+        data: {
+          s3Key,
+          originalFileName,
+          mimeType,
+          sizeBytes,
+          wrappedKey: new Uint8Array(encrypted.wrappedKey),
+          iv: new Uint8Array(encrypted.iv),
+          authTag: new Uint8Array(encrypted.authTag),
+        },
+      });
+      if (count === 0) throw changed();
+      return tx.document.findUniqueOrThrow({ where: { id: documentId }, select: metadataSelect });
+    }),
+  );
+  // ponytail: si falla, queda un objeto cifrado huérfano en S3 (s3.ts lo loguea).
+  await deleteObject(document.s3Key).catch(() => {});
+  await logAuditEvent({
+    action: "DOCUMENT_REPLACED",
+    entityType: "Document",
+    entityId: documentId,
+    actorUserId: session.userId,
+    contractId: document.contractId ?? undefined,
+    metadata: { previousFileName: document.originalFileName, fileName: originalFileName, mimeType, sizeBytes },
+  });
+  return updated;
+}
+
+// Solo el Lender dueño de la empresa del contrato. `updatedAt` es el de la
+// versión que revisó: si la otra parte la reemplazó, no se confirma a ciegas.
+export async function confirmDocumentSigned(session: Session, documentId: string, updatedAt: Date): Promise<DocumentMeta> {
+  const document = await requireDocument(session, documentId);
+  const owns =
+    document.contractId &&
+    (await prisma.contract.findFirst({ where: { id: document.contractId, lenderCompany: { lenderProfile: { userId: session.userId } } }, select: { id: true } }));
+  if (!owns) throw new AppError("Only the contract's lender can confirm a signed document", 403, "FORBIDDEN");
+  if (document.signedAt) throw locked();
+
+  const { count } = await prisma.document.updateMany({
+    where: { id: documentId, signedAt: null, updatedAt },
+    data: { signedAt: new Date(), signedByUserId: session.userId },
+  });
+  if (count === 0) throw changed();
+  await logAuditEvent({
+    action: "DOCUMENT_SIGNED_CONFIRMED",
+    entityType: "Document",
+    entityId: documentId,
+    actorUserId: session.userId,
+    contractId: document.contractId ?? undefined,
+    metadata: { fileName: document.originalFileName },
+  });
+  return prisma.document.findUniqueOrThrow({ where: { id: documentId }, select: metadataSelect });
+}
+
 export async function deleteDocument(session: Session, documentId: string): Promise<void> {
   const document = await requireDocument(session, documentId);
   if (document.uploadedByUserId !== session.userId) {
     throw new AppError("Only the user who uploaded this document can delete it", 403, "FORBIDDEN");
   }
-  // S3 primero: si falla, la fila sigue y se puede reintentar (DeleteObject es idempotente).
-  await deleteObject(document.s3Key);
-  await prisma.document.delete({ where: { id: documentId } });
+  // La fila primero y condicionada: un documento confirmado nunca pierde su archivo.
+  const { count } = await prisma.document.deleteMany({ where: { id: documentId, signedAt: null } });
+  if (count === 0) throw locked();
+  await deleteObject(document.s3Key).catch(() => {});
   await logAuditEvent({
     action: "DOCUMENT_DELETED",
     entityType: "Document",

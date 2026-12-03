@@ -83,6 +83,8 @@ export type AuditAction =
   // Documentos (PB-002)
   | "DOCUMENT_UPLOADED"
   | "DOCUMENT_DELETED"
+  | "DOCUMENT_REPLACED"
+  | "DOCUMENT_SIGNED_CONFIRMED"
   // Suscripciones (Fase 20)
   | "SUBSCRIPTION_STARTED"
   | "SUBSCRIPTION_PAID"
