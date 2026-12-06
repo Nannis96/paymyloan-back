@@ -20,6 +20,12 @@ async function requireLenderSession(request: Request) {
   return session;
 }
 
+async function requireLenderOrAdminSession(request: Request) {
+  const session = await withAuth(request);
+  await withRole(session, ["LENDER", "ADMIN"]);
+  return session;
+}
+
 async function requireAdminSession(request: Request) {
   const session = await withAuth(request);
   await withRole(session, ["ADMIN"]);
@@ -41,9 +47,10 @@ async function requireContractReadSession(request: Request) {
 
 // BE-067.
 export async function recordManualPayment(request: Request, contractId: string, body: unknown) {
-  const session = await requireLenderSession(request);
+  const session = await requireLenderOrAdminSession(request);
   const input = parseOrThrow(createManualPaymentSchema, body);
-  return paymentsService.recordManualPayment(session.userId, contractId, input);
+  const role = session.roles.includes("ADMIN") ? "ADMIN" : "LENDER";
+  return paymentsService.recordManualPayment(session.userId, contractId, input, role);
 }
 
 // BE-069.

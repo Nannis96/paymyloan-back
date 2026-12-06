@@ -112,6 +112,32 @@ describe("payments.service (Fase 7)", () => {
     expect(secondRow.amountPaid.toFixed(2)).toBe("0.00");
   });
 
+  it("Centro de pagos: el ADMIN registra un pago en cualquier contrato; sin waiveLateFee la mora se cobra", async () => {
+    const { contract, schedule } = await activateContract();
+    const admin = await createTestAdmin();
+    const firstRow = schedule[0];
+    await prisma.scheduledPayment.update({ where: { id: firstRow.id }, data: { lateFeeAssessed: new Decimal(25), lateFeeAssessedAt: new Date() } });
+
+    const transaction = await paymentsService.recordManualPayment(admin.id, contract.id, { amount: 25, method: "MANUAL" }, "ADMIN");
+    expect(transaction.allocations.map((a) => a.allocationType)).toEqual(["LATE_FEE"]);
+  });
+
+  it("Centro de pagos: waiveLateFee (solo ADMIN) condona la mora pendiente y el pago va a interés/capital", async () => {
+    const { lenderUser, contract, schedule } = await activateContract();
+    const admin = await createTestAdmin();
+    const firstRow = schedule[0];
+    await prisma.scheduledPayment.update({ where: { id: firstRow.id }, data: { lateFeeAssessed: new Decimal(25), lateFeeAssessedAt: new Date() } });
+
+    const denied = await paymentsService.recordManualPayment(lenderUser.id, contract.id, { amount: 10, method: "MANUAL", waiveLateFee: true }).catch((e) => e);
+    expect((denied as AppError).code).toBe("FORBIDDEN");
+
+    const transaction = await paymentsService.recordManualPayment(admin.id, contract.id, { amount: firstRow.totalDue.toNumber(), method: "MANUAL", waiveLateFee: true }, "ADMIN");
+    expect(transaction.allocations.map((a) => a.allocationType).sort()).toEqual(["INTEREST", "PRINCIPAL"]);
+    const row = await prisma.scheduledPayment.findUniqueOrThrow({ where: { id: firstRow.id } });
+    expect(row.lateFeeAssessed.toFixed(2)).toBe("0.00");
+    expect(row.status).toBe("PAID");
+  });
+
   it("BE-068: la mora se cobra antes que el interés — un pago que cubre mora + interés no toca el capital", async () => {
     const { lenderUser, contract, schedule } = await activateContract();
     const firstRow = schedule[0];

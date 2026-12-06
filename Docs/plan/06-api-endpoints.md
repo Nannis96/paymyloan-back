@@ -96,7 +96,7 @@ Convención: toda ruta requiere `Authorization: Bearer <access_token>` salvo que
 | GET | `/api/payment-methods` | BORROWER | propios |
 | DELETE | `/api/payment-methods/:id` | BORROWER | propio |
 | POST | `/api/contracts/:id/payments` | BORROWER asociado | crea `Transaction` (ACH puntual) |
-| POST | `/api/contracts/:id/payments/manual` | LENDER | registro administrativo (wire/cheque) |
+| POST | `/api/contracts/:id/payments/manual` | LENDER, ADMIN | registro administrativo (wire/cheque); `waiveLateFee` solo ADMIN (09-pagos.md §9.7) |
 | GET | `/api/contracts/:id/transactions` | LENDER, BORROWER asociado | historial |
 | GET | `/api/transactions/:id` | LENDER, BORROWER del contrato asociado | detalle + allocations |
 | POST | `/api/transactions/:id/reverse` | ADMIN | ACH return manual/soporte |

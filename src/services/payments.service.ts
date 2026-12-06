@@ -183,8 +183,21 @@ export async function applyTransaction(tx: TxClient, transactionId: string, rows
 // Transaction nace directamente SUCCEEDED (no hay PENDING/PROCESSING
 // asíncrono que esperar, a diferencia del ACH de BE-066) y se aplica en el
 // acto.
-export async function recordManualPayment(userId: string, contractId: string, input: CreateManualPaymentInput): Promise<TransactionDetail> {
-  const contract = await requireContractAccess({ userId, role: "LENDER", roles: ["LENDER"] }, contractId);
+//
+// El ADMIN también puede registrar (centro de pagos, sin proveedor de pagos
+// entre las partes): accede a cualquier contrato y es el único que puede
+// `waiveLateFee` — condona la mora pendiente cuando el atraso fue del Lender
+// al cargar el pago y no del Borrower.
+export async function recordManualPayment(
+  userId: string,
+  contractId: string,
+  input: CreateManualPaymentInput,
+  role: "LENDER" | "ADMIN" = "LENDER",
+): Promise<TransactionDetail> {
+  if (input.waiveLateFee && role !== "ADMIN") {
+    throw new AppError("Only an admin can waive late fees", 403, "FORBIDDEN");
+  }
+  const contract = await requireContractAccess({ userId, role, roles: [role] }, contractId);
   if (contract.status !== "ACTIVE" && contract.status !== "DELINQUENT") {
     throw new AppError("The contract has no active payment schedule to apply a payment to", 409, "CONTRACT_NOT_ACTIVE");
   }
@@ -192,7 +205,20 @@ export async function recordManualPayment(userId: string, contractId: string, in
   const amount = new Decimal(input.amount);
   const occurredAt = input.occurredAt ?? new Date();
 
+  let waivedLateFee = new Decimal(0);
   const transactionId = await prisma.$transaction(async (tx) => {
+    if (input.waiveLateFee) {
+      // Deja `lateFeeAssessed` en lo ya cobrado; `lateFeeAssessedAt` se conserva
+      // para que assessLateFee no vuelva a asignarla.
+      for (const row of await loadAllocationRows(tx, contractId)) {
+        if (row.remainingLateFee.lessThanOrEqualTo(0)) continue;
+        await tx.scheduledPayment.update({
+          where: { id: row.scheduledPaymentId },
+          data: { lateFeeAssessed: { decrement: row.remainingLateFee } },
+        });
+        waivedLateFee = waivedLateFee.plus(row.remainingLateFee);
+      }
+    }
     const transaction = await tx.transaction.create({
       data: {
         contractId,
@@ -218,7 +244,11 @@ export async function recordManualPayment(userId: string, contractId: string, in
     actorUserId: userId,
     lenderCompanyId: contract.lenderCompanyId,
     contractId,
-    metadata: { amount: amount.toString(), method: input.method },
+    metadata: {
+      amount: amount.toString(),
+      method: input.method,
+      ...(input.waiveLateFee ? { waivedLateFee: waivedLateFee.toString() } : {}),
+    },
   });
   await logAuditEvent({
     action: "TRANSACTION_SUCCEEDED",

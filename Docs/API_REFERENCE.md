@@ -1321,21 +1321,30 @@ Los montos (`Decimal` de Prisma) serializan como string en el JSON de respuesta.
 
 Fase 7 (`BE-067`/`068`/`069`/`071`). `BE-065`/`066`/`070` (SetupIntent, ACH del deudor, webhook de Stripe) siguen **bloqueados** por la decisión de negocio pendiente (Connect vs cuenta única — ver [15. Riesgos y decisiones pendientes](plan/15-riesgos-y-decisiones-pendientes.md)); todo lo de acá abajo funciona sin Stripe, para reconciliación manual desde el día uno.
 
-**Cómo funciona**: el Lender registra un pago que ya se cobró fuera de la plataforma (wire, cheque). La `Transaction` nace directamente `SUCCEEDED` (no hay webhook async que esperar) y se aplica en el acto con el waterfall de `calculatePaymentAllocation`: sobre las filas `PENDING`/`PARTIALLY_PAID` del calendario, de la más antigua a la más nueva, cada peso se reparte primero a **mora**, después a **interés**, y por último a **capital**, hasta agotar el monto pagado o las filas pendientes. Un pago que supera el saldo total pendiente del contrato se rechaza entero (`400 AMOUNT_EXCEEDS_BALANCE`) — no queda ninguna `Transaction` a medio aplicar. `Contract.currentPrincipalBalance`/`nextPaymentDueDate` se actualizan como parte de la misma operación.
+**Cómo funciona**: el Lender —o el Admin, desde el centro de pagos— registra un pago que ya se cobró fuera de la plataforma (wire, cheque). No hay proveedor de pagos entre Lender y Borrower, así que **el pago siempre se carga a mano**; el Borrower solo lo consulta (no puede registrarlo). La `Transaction` nace directamente `SUCCEEDED` (no hay webhook async que esperar) y se aplica en el acto con el waterfall de `calculatePaymentAllocation`: sobre las filas `PENDING`/`PARTIALLY_PAID` del calendario, de la más antigua a la más nueva, cada peso se reparte primero a **mora**, después a **interés**, y por último a **capital**, hasta agotar el monto pagado o las filas pendientes. Un pago que supera el saldo total pendiente del contrato se rechaza entero (`400 AMOUNT_EXCEEDS_BALANCE`) — no queda ninguna `Transaction` a medio aplicar. `Contract.currentPrincipalBalance`/`nextPaymentDueDate` se actualizan como parte de la misma operación.
 
 ### `POST /api/contracts/:id/payments/manual`
 
-**¿Para qué sirve?** El Lender concilia a mano un pago que le llegó por wire/cheque — no depende de Stripe.
+**¿Para qué sirve?** El Lender (en sus contratos) o el Admin (en cualquiera) concilia a mano un pago que llegó por wire/cheque — no depende de Stripe.
 
-- **Auth**: Autenticado, rol `LENDER` (dueño del contrato) + 2FA activo.
-- **Request body**: `{ "amount": number (> 0), "method"?: "WIRE"|"CHECK"|"MANUAL" (default "MANUAL"), "occurredAt"?: string (fecha, default ahora), "notes"?: string }`.
+- **Auth**: Autenticado, rol `LENDER` (dueño del contrato) o `ADMIN` (cualquier contrato) + 2FA activo.
+- **Request body**: `{ "amount": number (> 0), "method"?: "WIRE"|"CHECK"|"MANUAL" (default "MANUAL"), "occurredAt"?: string (fecha real del pago, default ahora), "notes"?: string, "waiveLateFee"?: boolean (solo ADMIN) }`.
 
   ```json
   { "amount": 1850.42, "method": "WIRE", "notes": "Wire ref #48213" }
   ```
 
 - **Response `201`**: `Transaction` con `status: "SUCCEEDED"` y `allocations` (`TransactionAllocation[]`, una fila por `(scheduledPaymentId, allocationType)`).
-- **Errores**: `400 VALIDATION_ERROR` · `400 AMOUNT_EXCEEDS_BALANCE` · `401`/`403`/`403 TWO_FACTOR_REQUIRED` · `404 NOT_FOUND` · `409 CONTRACT_NOT_ACTIVE` (el contrato no está `ACTIVE`/`DELINQUENT`, no tiene calendario para aplicar el pago).
+- **Errores**: `400 VALIDATION_ERROR` · `400 AMOUNT_EXCEEDS_BALANCE` · `401`/`403`/`403 TWO_FACTOR_REQUIRED` · `403 FORBIDDEN` (un `LENDER` envió `waiveLateFee`) · `404 NOT_FOUND` · `409 CONTRACT_NOT_ACTIVE` (el contrato no está `ACTIVE`/`DELINQUENT`, no tiene calendario para aplicar el pago).
+
+**Pagos atrasados y `waiveLateFee` (centro de pagos del Admin)**: la mora (`ScheduledPayment.lateFeeAssessed`) la asigna el job `assessLateFee` tras `gracePeriodDays`, y el waterfall la cobra primero. Hay dos casos al cargar un pago que ya venció:
+
+| Caso | Quién | Qué enviar | Resultado |
+|---|---|---|---|
+| El Borrower pagó tarde (la mora es legítima) | Lender o Admin | `waiveLateFee` omitido/`false` | El pago cubre primero la mora pendiente, después interés y capital. |
+| El Borrower pagó a tiempo pero el Lender tardó en cargarlo | **Solo Admin** | `waiveLateFee: true` (+ `occurredAt` = fecha real) | Antes de aplicar el pago, la mora pendiente de las cuotas abiertas se condona (`lateFeeAssessed` baja a lo ya cobrado de mora; `lateFeeAssessedAt` se conserva, así el job no la reasigna). El pago va a interés y capital. |
+
+Condonar **solo** borra el cargo por mora; el interés ordinario no se recalcula a la fecha real. La mora condonada queda en `AuditLog` (`TRANSACTION_CREATED`, `metadata.waivedLateFee`) con el Admin como actor. `prepayment`/`payoff` no aceptan `waiveLateFee`.
 
 ### Abono a capital y liquidación anticipada
 

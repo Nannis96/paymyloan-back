@@ -12,6 +12,8 @@ export const createManualPaymentSchema = z.object({
   method: z.enum(["WIRE", "CHECK", "MANUAL"]).default("MANUAL"),
   occurredAt: z.coerce.date().optional(),
   notes: z.string().trim().max(1000).optional(),
+  // Solo ADMIN: condona la mora pendiente (el Lender tardó en registrar el pago).
+  waiveLateFee: z.boolean().optional(),
 });
 export type CreateManualPaymentInput = z.infer<typeof createManualPaymentSchema>;
 
@@ -24,10 +26,10 @@ export type ReverseTransactionInput = z.infer<typeof reverseTransactionSchema>;
 
 // Abono a capital / liquidación anticipada. El Lender las ejecuta; el
 // Borrower las solicita (el Lender confirma o rechaza).
-export const createPrepaymentSchema = createManualPaymentSchema;
+export const createPrepaymentSchema = createManualPaymentSchema.omit({ waiveLateFee: true });
 export type CreatePrepaymentInput = z.infer<typeof createPrepaymentSchema>;
 
-export const createPayoffSchema = createManualPaymentSchema.omit({ amount: true });
+export const createPayoffSchema = createManualPaymentSchema.omit({ amount: true, waiveLateFee: true });
 export type CreatePayoffInput = z.infer<typeof createPayoffSchema>;
 
 export const payoffQuoteQuerySchema = z.object({ asOf: z.coerce.date().optional() });
