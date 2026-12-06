@@ -28,7 +28,10 @@ const contractInclude = {
   property: true,
   currentTerms: { include: { feeItems: true } },
   // Solo nombres (Partes Involucradas): nunca el EIN ni otros datos de la empresa o del deudor.
-  lenderCompany: { select: { companyName: true } },
+  // Contacto del prestamista (nombre/correo/teléfono de su usuario) para que el deudor lo contacte (draw-request).
+  lenderCompany: {
+    select: { companyName: true, contactPhone: true, lenderProfile: { select: { user: { select: { name: true, email: true, phone: true } } } } },
+  },
   borrowers: { where: { removedAt: null }, include: { borrowerProfile: { select: { user: { select: { name: true } } } } } },
   // De qué LoanRequest nació (null si originationSource=DIRECT). Sus
   // documentos/fotos: GET /api/loan-requests/:id/documents.
