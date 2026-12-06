@@ -2,6 +2,7 @@ import { z } from "zod";
 import { paginationQuerySchema } from "@/validations/pagination";
 import { phone } from "@/validations/users.validation";
 
+const contactEmail = z.string().trim().toLowerCase().email("Invalid email").max(254).optional();
 const companyName = z.string().trim().min(1, "Company name is required").max(200);
 // Formato XX-XXXXXXX — ver comentario en LenderCompany.ein (riesgo #13/#14).
 export const ein = z.string().trim().regex(/^\d{2}-\d{7}$/, "EIN must be in the format XX-XXXXXXX");
@@ -26,6 +27,7 @@ export const createLenderCompanySchema = z.object({
   companyName,
   ein,
   contactPhone: phone,
+  contactEmail,
   addressLine1,
   addressLine2,
   city,
@@ -42,6 +44,7 @@ const updateLenderCompanyFields = z.object({
   companyName: companyName.optional(),
   ein: ein.optional(),
   contactPhone: phone,
+  contactEmail,
   addressLine1: addressLine1.optional(),
   addressLine2,
   city: city.optional(),

@@ -12,6 +12,7 @@ export interface LenderCompanySummary {
   companyName: string;
   ein: string;
   contactPhone: string | null;
+  contactEmail: string | null;
   addressLine1: string;
   addressLine2: string | null;
   city: string;
@@ -33,8 +34,8 @@ export interface LenderDetail extends LenderListItem {
 }
 
 function mapLenderCompany(company: LenderCompany): LenderCompanySummary {
-  const { id, companyName, ein, contactPhone, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status } = company;
-  return { id, companyName, ein: decryptEin(ein), contactPhone, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status };
+  const { id, companyName, ein, contactPhone, contactEmail, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status } = company;
+  return { id, companyName, ein: decryptEin(ein), contactPhone, contactEmail, addressLine1, addressLine2, city, state, postalCode, isOpenToDeals, status };
 }
 
 function mapLenderListItem(profile: LenderProfile & { user: User; lenderCompanies: LenderCompany[] }): LenderListItem {
@@ -94,6 +95,7 @@ export async function createLenderCompany(
       companyName: input.companyName,
       ...einColumns(input.ein),
       contactPhone: input.contactPhone,
+      contactEmail: input.contactEmail,
       addressLine1: input.addressLine1,
       addressLine2: input.addressLine2,
       city: input.city,
@@ -154,6 +156,7 @@ export async function becomeLender(userId: string, input: CreateLenderCompanyInp
         companyName: input.companyName,
         ...einColumns(input.ein),
         contactPhone: input.contactPhone,
+      contactEmail: input.contactEmail,
         addressLine1: input.addressLine1,
         addressLine2: input.addressLine2,
         city: input.city,
@@ -207,6 +210,7 @@ export async function updateLenderCompany(
   if (input.companyName !== undefined) data.companyName = input.companyName;
   if (input.ein !== undefined) Object.assign(data, einColumns(input.ein));
   if (input.contactPhone !== undefined) data.contactPhone = input.contactPhone;
+  if (input.contactEmail !== undefined) data.contactEmail = input.contactEmail;
   if (input.addressLine1 !== undefined) data.addressLine1 = input.addressLine1;
   if (input.addressLine2 !== undefined) data.addressLine2 = input.addressLine2;
   if (input.city !== undefined) data.city = input.city;

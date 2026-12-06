@@ -323,6 +323,7 @@ model LenderCompany {
   einHash     String? @unique // HMAC del EIN: unicidad (riesgo #13/#14). Null solo en filas previas a scripts/encrypt-eins.ts
 
   contactPhone String?
+  contactEmail String? // correo de contacto de la empresa; lo ve el Deudor en sus contratos (draw-request)
   addressLine1 String
   addressLine2 String?
   city         String
